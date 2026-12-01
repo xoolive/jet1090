@@ -17,7 +17,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 hex = "0.4.3"
-pyo3 = "0.29.0"
+pyo3 = "0.30.1"
 rayon = "1.12.0"
 rs1090 = { version = "0.8.1", path = "../crates/rs1090" }
 serde-pickle = "1.2.0"
