@@ -7,6 +7,12 @@ on:
             - main
     pull_request:
 
+permissions:
+    contents: read
+
+env:
+    GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
 jobs:
     # Run 'dist plan' to determine what tasks we need to do
     plan:
@@ -18,13 +24,9 @@ jobs:
               with:
                   submodules: recursive
             - name: Install dist
-              shell: bash
-              run: "curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.34.0/cargo-dist-installer.sh | sh"
-            - name: Cache dist
-              uses: actions/upload-artifact@v7
+              uses: ./.github/actions/setup-dist
               with:
-                  name: cargo-dist-cache
-                  path: ~/.cargo/bin/dist
+                  host: x86_64-unknown-linux-gnu
             - id: plan
               run: |
                   dist plan --output-format=json > plan-dist-manifest.json
@@ -80,7 +82,9 @@ jobs:
                   echo "C:\\msys64\\mingw64\\bin" >> $GITHUB_PATH
               shell: "bash"
             - name: Install dist
-              run: ${{ matrix.install_dist.run }}
+              uses: ./.github/actions/setup-dist
+              with:
+                  host: ${{ matrix.host }}
             # Get the dist-manifest
             - name: Fetch local artifacts
               uses: actions/download-artifact@v8
