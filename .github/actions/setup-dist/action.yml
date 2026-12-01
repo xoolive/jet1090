@@ -1,0 +1,66 @@
+name: Set up cargo-dist
+description: Cache a pinned cargo-dist binary and authenticate release downloads
+inputs:
+  host:
+    description: Host triple for the runner (not the build target)
+    required: true
+  version:
+    description: cargo-dist version without the v prefix
+    default: "0.34.0"
+runs:
+  using: composite
+  steps:
+    - name: Restore dist binary
+      id: cache
+      uses: actions/cache@v5
+      with:
+        path: ${{ runner.temp }}/cargo-dist-bin
+        key: cargo-dist-v1-${{ inputs.version }}-${{ inputs.host }}
+    - name: Download dist on cache miss
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        DIST_VERSION: ${{ inputs.version }}
+        DIST_HOST: ${{ inputs.host }}
+      run: |
+        set -euo pipefail
+        extension=tar.xz
+        binary=dist
+        if [[ "$DIST_HOST" == *-pc-windows-msvc ]]; then
+          extension=zip
+          binary=dist.exe
+        fi
+        archive="cargo-dist-${DIST_HOST}.${extension}"
+        download_dir=$(mktemp -d)
+        trap 'rm -rf "$download_dir"' EXIT
+        bash .github/scripts/retry.sh gh release download "v${DIST_VERSION}" \
+          --repo axodotdev/cargo-dist --pattern "$archive" \
+          --pattern "${archive}.sha256" --dir "$download_dir" --clobber
+        (
+          cd "$download_dir"
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum --check "${archive}.sha256"
+          else
+            shasum -a 256 --check "${archive}.sha256"
+          fi
+          if [[ "$extension" == zip ]]; then
+            unzip -q "$archive"
+          else
+            tar -xJf "$archive"
+          fi
+        )
+        mkdir -p "$RUNNER_TEMP/cargo-dist-bin"
+        source_dir="$download_dir/cargo-dist-${DIST_HOST}"
+        if [[ "$extension" == zip ]]; then
+          source_dir="$download_dir"
+        fi
+        cp "$source_dir/$binary" "$RUNNER_TEMP/cargo-dist-bin/$binary"
+        chmod +x "$RUNNER_TEMP/cargo-dist-bin/$binary"
+    - name: Add dist to PATH and verify version
+      shell: bash
+      env:
+        DIST_VERSION: ${{ inputs.version }}
+      run: |
+        echo "$RUNNER_TEMP/cargo-dist-bin" >> "$GITHUB_PATH"
+        version=$("$RUNNER_TEMP/cargo-dist-bin/dist" --version)
+        [[ "$version" == "cargo-dist $DIST_VERSION" ]]
