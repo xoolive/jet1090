@@ -311,15 +311,10 @@ pub fn validate_registration(reg: &str, icao24: u32) -> bool {
     }
 
     // Bucket 4: callsign shape (no `#`, length 5–7, IATA-like prefix).
-    if reg.len() >= 5
+    reg.len() >= 5
         && reg.len() <= 7
         && !reg.contains('#')
         && CALLSIGN_RE.is_match(reg)
-    {
-        return true;
-    }
-
-    false
 }
 
 #[cfg(test)]
@@ -389,6 +384,10 @@ mod tests {
         // Bucket 4: callsign shape
         assert!(validate_registration("BRB1672", 0x843a1b));
         assert!(validate_registration("CIB1800", 0x843a1b));
+        assert!(validate_registration("AB123", 0x843a1b));
+        assert!(!validate_registration("AB12", 0x843a1b));
+        assert!(!validate_registration("AB123456", 0x843a1b));
+        assert!(!validate_registration("AB#123", 0x843a1b));
 
         // Reject: leading placeholder and bare country prefix are too weak
         // to be considered plausible registrations.
