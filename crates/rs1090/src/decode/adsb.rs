@@ -42,27 +42,25 @@ impl fmt::Display for ADSB {
     }
 }
 
-/**
-* The first 5 bytes of the Message Field [`ME`] encode the typecode.
-*
-* It is used to identify which kind of data is encode in the following bytes.
-*
-* | Typecode | Name                                              |
-* | -------- | ------------------------------------------------- |
-* | 0        | [`ME::NoPosition`]                                |
-* | 1..=4    | [`bds08::AircraftIdentification`]                 |
-* | 5..=8    | [`bds06::SurfacePosition`]                        |
-* | 9..=18   | [`bds05::AirbornePosition`] (barometric altitude) |
-* | 19       | [`bds09::AirborneVelocity`]                       |
-* | 20..=22  | [`bds05::AirbornePosition`] (GNSS height)         |
-* | 23       | [`ME::Reserved0`]                                 |
-* | 24       | [`ME::SurfaceSystemStatus`]                       |
-* | 25..=27  | [`ME::Reserved1`]                                 |
-* | 28       | [`bds61::AircraftStatus`]                         |
-* | 29       | [`bds62::TargetStateAndStatusInformation`]        |
-* | 30       | [`ME::AircraftOperationalCoordination`]           |
-* | 31       | [`bds65::AircraftOperationStatus`]                |
-*/
+/// The first 5 bytes of the Message Field [`ME`] encode the typecode.
+///
+/// It is used to identify which kind of data is encode in the following bytes.
+///
+/// | Typecode | Name                                              |
+/// | -------- | ------------------------------------------------- |
+/// | 0        | [`ME::NoPosition`]                                |
+/// | 1..=4    | [`bds08::AircraftIdentification`]                 |
+/// | 5..=8    | [`bds06::SurfacePosition`]                        |
+/// | 9..=18   | [`bds05::AirbornePosition`] (barometric altitude) |
+/// | 19       | [`bds09::AirborneVelocity`]                       |
+/// | 20..=22  | [`bds05::AirbornePosition`] (GNSS height)         |
+/// | 23       | [`ME::Reserved0`]                                 |
+/// | 24       | [`ME::SurfaceSystemStatus`]                       |
+/// | 25..=27  | [`ME::Reserved1`]                                 |
+/// | 28       | [`bds61::AircraftStatus`]                         |
+/// | 29       | [`bds62::TargetStateAndStatusInformation`]        |
+/// | 30       | [`ME::AircraftOperationalCoordination`]           |
+/// | 31       | [`bds65::AircraftOperationStatus`]                |
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, DekuRead, Clone)]
 pub struct Unused {

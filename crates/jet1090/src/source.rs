@@ -230,33 +230,31 @@ async fn supervise_sdr(
     }
 }
 
-/**
-* A structure to describe the endpoint to access data.
-*
-* - The most basic one is a TCP Beast format endpoint (port 30005 for dump1090,
-*   port 10003 for Radarcape devices, etc.)
-* - If the sensor is not accessible, it is common practice to redirect the
-*   Beast feed to a UDP endpoint on another IP address. There is a dedicated
-*   setting on Radarcape devices; otherwise, see socat.
-* - When the Beast format is sent as UDP, it can be dispatched again as a
-*   websocket service: see wsbroad.
-*
-* ## Example code for setting things up
-*
-* - Example of socat command to redirect TCP output to UDP endpoint:  
-*   `socat TCP:localhost:30005 UDP-DATAGRAM:1.2.3.4:5678`
-*
-* - Example of wsbroad command:  
-*   `wsbroad 0.0.0.0:9876`
-*
-* - Then, redirect the data:  
-*   `websocat -b -u udp-l:127.0.0.1:5678 ws://0.0.0.0:9876/5678`
-*
-* - Check data is coming:  
-*   `websocat ws://localhost:9876/5678`
-*
-* For Sero Systems, check documentation at <https://doc.sero-systems.de/api/>
-*/
+/// A structure to describe the endpoint to access data.
+///
+/// - The most basic one is a TCP Beast format endpoint (port 30005 for dump1090,
+///   port 10003 for Radarcape devices, etc.)
+/// - If the sensor is not accessible, it is common practice to redirect the
+///   Beast feed to a UDP endpoint on another IP address. There is a dedicated
+///   setting on Radarcape devices; otherwise, see socat.
+/// - When the Beast format is sent as UDP, it can be dispatched again as a
+///   websocket service: see wsbroad.
+///
+/// ## Example code for setting things up
+///
+/// - Example of socat command to redirect TCP output to UDP endpoint:\
+///   `socat TCP:localhost:30005 UDP-DATAGRAM:1.2.3.4:5678`
+///
+/// - Example of wsbroad command:\
+///   `wsbroad 0.0.0.0:9876`
+///
+/// - Then, redirect the data:\
+///   `websocat -b -u udp-l:127.0.0.1:5678 ws://0.0.0.0:9876/5678`
+///
+/// - Check data is coming:\
+///   `websocat ws://localhost:9876/5678`
+///
+/// For Sero Systems, check documentation at <https://doc.sero-systems.de/api/>
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AddressStruct {
