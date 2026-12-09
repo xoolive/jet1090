@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Position speed check
+
+- Accept airborne positions faster than 1200 km/h when the aircraft's own
+  ground speed (BDS 0,9, less than 5 minutes old) is higher: with a strong
+  tailwind, airliners fly at 650 to 680 kt over ground, and all their
+  positions were rejected. The threshold becomes 1.2 times that speed.
+- Allow 100 m on top of the speed check, for timestamp jitter and CPR
+  rounding: between positions 0.5 s apart, the apparent speed varies by
+  about ±25%.
+
 ### Vertical rate source
 
 - Fix the vertical rate source of airborne velocity messages (BDS 0,9), which
