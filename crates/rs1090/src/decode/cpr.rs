@@ -14,6 +14,7 @@
 use super::adsb::ME;
 use super::bds::bds05::AirbornePosition;
 use super::bds::bds06::SurfacePosition;
+use super::bds::bds09::AirborneVelocitySubType;
 use super::{ControlField, TimedMessage, DF, ICAO};
 use crate::data::airports::one_airport;
 use deku::prelude::*;
@@ -46,6 +47,19 @@ const SPEED_VALIDATION_MAX_GAP_S: f64 = 1800.0;
 /// Maximum plausible aircraft speed for position validation (km/h)
 /// Rejects positions requiring supersonic speeds to prevent GPS spoofing
 const MAX_AIRCRAFT_SPEED_KMH: f64 = 1200.0;
+
+/// Margin over the aircraft's own ground speed (BDS 0,9) for position
+/// validation: with a strong tailwind, airliners exceed `MAX_AIRCRAFT_SPEED_KMH`
+/// (650–680 kt over Japan in winter), and every position would be rejected.
+const GROUNDSPEED_MARGIN: f64 = 1.2;
+
+/// Maximum age of the ground speed (BDS 0,9) used for position validation
+const GROUNDSPEED_MAX_AGE_S: f64 = 300.0;
+
+/// Distance allowed on top of the speed check (km): between positions 0.5 s
+/// apart, timestamp jitter and CPR rounding make the apparent speed vary by
+/// ±25% (1060 to 1610 km/h for an aircraft at 1260 km/h).
+const POSITION_TOLERANCE_KM: f64 = 0.1;
 
 /// Maximum distance threshold for position jumps in short time (km)
 /// Used to detect reference-based decoding errors
@@ -243,6 +257,9 @@ pub struct AircraftState {
     odd_msg: Option<AirbornePosition>,
     even_ts: f64,
     even_msg: Option<AirbornePosition>,
+    /// The most recent ground speed decoded from BDS 0,9, in knots, with
+    /// its timestamp.
+    groundspeed: Option<(f64, f64)>,
     /// CPR state of the DF18 messages relayed for the same address, kept
     /// apart from the DF17 state (see [`decode_df18_position`]).
     df18: Option<Box<AircraftState>>,
@@ -674,6 +691,20 @@ pub fn decode_sensor_position(
     let Some(message) = &mut msg.message else {
         return;
     };
+    // The aircraft's own ground speed (BDS 0,9) widens the speed check of
+    // its positions; only position messages go further.
+    if let DF::ExtendedSquitterADSB(adsb) = &message.df {
+        if let ME::BDS09(velocity) = &adsb.message {
+            if let AirborneVelocitySubType::GroundSpeedDecoding(decoded) =
+                &velocity.velocity
+            {
+                if let Some(state) = aircraft.get_mut(&adsb.icao24) {
+                    state.groundspeed =
+                        Some((msg.timestamp, decoded.groundspeed));
+                }
+            }
+        }
+    }
     let mut reference = references.get(&serial).copied().flatten();
     let persist = match &mut message.df {
         DF::ExtendedSquitterADSB(adsb)
@@ -881,10 +912,25 @@ fn decode_position_state(
                     if time_diff_seconds < SPEED_VALIDATION_MAX_GAP_S {
                         let time_diff_hours = time_diff_seconds / 3600.0;
                         if time_diff_hours > 0.0 {
-                            let speed_kmh = distance / time_diff_hours;
-                            // Reject positions requiring >1200 km/h
+                            // Reject positions requiring more than 1200 km/h,
+                            // or 1.2 times the aircraft's own recent ground
+                            // speed when it is faster (strong tailwind), give
+                            // or take a fixed distance for timestamp jitter
+                            // and CPR rounding over sub-second intervals.
                             // Prevents GPS spoofing and position oscillations
-                            if speed_kmh > MAX_AIRCRAFT_SPEED_KMH {
+                            let max_speed_kmh = latest
+                                .groundspeed
+                                .filter(|(ts, _)| {
+                                    (timestamp - ts).abs()
+                                        < GROUNDSPEED_MAX_AGE_S
+                                })
+                                .map(|(_, gs)| GROUNDSPEED_MARGIN * gs * 1.852)
+                                .unwrap_or(0.)
+                                .max(MAX_AIRCRAFT_SPEED_KMH);
+                            if distance
+                                > max_speed_kmh * time_diff_hours
+                                    + POSITION_TOLERANCE_KM
+                            {
                                 pos = None;
                             }
                         }
@@ -1069,6 +1115,118 @@ mod tests {
     use crate::prelude::*;
     use approx::assert_relative_eq;
     use hexlit::hex;
+
+    #[test]
+    fn test_speed_check_follows_groundspeed() {
+        // Tokyo Haneda to Paris CDG, over Japan in November: 680 kt over
+        // ground (1259 km/h) with the jet stream, faster than the 1200 km/h
+        // speed check. Airborne positions (BDS 0,5) and velocities (BDS 0,9)
+        // of the aircraft, 12 s around its maximum ground speed.
+        let frames = [
+            (1795187758.696, "8d394a0b990a672498080a7e93a8"),
+            (1795187759.182, "8d394a0b990a672498080a7e93a8"),
+            (1795187759.236, "8d394a0b58a1073b54fd253b9918"),
+            (1795187759.654, "8d394a0b58a1073b6cfd3c326794"),
+            (1795187759.665, "8d394a0b990a6624d8080af76134"),
+            (1795187760.097, "8d394a0b990a6624d8080af76134"),
+            (1795187760.159, "8d394a0b58a103a059c6d447760d"),
+            (1795187760.504, "8d394a0b990a652518080ab97fca"),
+            (1795187760.677, "8d394a0b58a1073bacfd7daeec02"),
+            (1795187761.085, "8d394a0b990a652518080ab97fca"),
+            (1795187761.268, "8d394a0b58a1073bd0fda1e1f247"),
+            (1795187761.571, "8d394a0b990a642558080a308d56"),
+            (1795187761.774, "8d394a0b58a103a0bfc73a45128c"),
+            (1795187762.020, "8d394a0b990a642558080a308d56"),
+            (1795187762.333, "8d394a0b58a1073c0cfddc2b5546"),
+            (1795187762.859, "8d394a0b58a103a0fdc776d78966"),
+            (1795187763.064, "8d394a0b990a632598080a5945c3"),
+            (1795187763.378, "8d394a0b58a1073c4efe1cac96b6"),
+            (1795187763.603, "8d394a0b990a6225d8080ad0b75f"),
+            (1795187763.603, "8d394a0b990a6225d8080ad0b75f"),
+            (1795187763.935, "8d394a0b58a1073c72fe406e7661"),
+            (1795187764.139, "8d394a0b990a6225d8080ad0b75f"),
+            (1795187764.342, "8d394a0b58a1073c8cfe572bd9d5"),
+            (1795187764.687, "8d394a0b990a622618080acc4c55"),
+            (1795187764.687, "8d394a0b990a622618080acc4c55"),
+            (1795187764.797, "8d394a0b58a1073ca4fe6f0156f0"),
+            (1795187765.134, "8d394a0b990a622618080acc4c55"),
+            (1795187765.366, "8d394a0b58a1073cc8fe926d391c"),
+            (1795187765.676, "8d394a0b990a612638080a8c2f2e"),
+            (1795187766.098, "8d394a0b990a612638080a8c2f2e"),
+            (1795187766.430, "8d394a0b58a1073d06fecc6754c7"),
+            (1795187766.572, "8d394a0b990a602678080a05ddb2"),
+            (1795187766.902, "8d394a0b58a103a1fbc86c8a4d9c"),
+            (1795187767.142, "8d394a0b990a602678040a4d87b2"),
+            (1795187767.399, "8d394a0b58a103a21bc88ad6aa82"),
+            (1795187767.974, "8d394a0b58a103a23fc8aea57e29"),
+            (1795187768.098, "8d394a0b990a5f26b8040a6dec77"),
+            (1795187768.479, "8d394a0b58a1073d88ff473998da"),
+            (1795187768.625, "8d394a0b990a5e26f8040ae41eeb"),
+            (1795187768.959, "8d394a0b58a103a27fc8e9d3d53f"),
+            (1795187769.086, "8d394a0b990a5e26f8040ae41eeb"),
+            (1795187769.472, "8d394a0b58a1073dc6ff820a7299"),
+            (1795187769.656, "8d394a0b990a5d2730040ac4a21d"),
+            (1795187770.060, "8d394a0b58a103a2bfc925b9e9ba"),
+            (1795187770.099, "8d394a0b990a5d273004093b4a0f"),
+            (1795187770.552, "8d394a0b990a5c2770040a4d5081"),
+            (1795187770.606, "8d394a0b58a103a2ebc94fdb2a5b"),
+        ];
+        // Positions dropped to simulate a sparse reception (8 s gap)
+        let gap = 1795187760.2..1795187768.4;
+        let decoded = |with_velocity: bool, sparse: bool| {
+            let mut aircraft = BTreeMap::new();
+            let mut references = BTreeMap::new();
+            let mut positions = 0;
+            for (timestamp, frame) in frames {
+                let frame = hex::decode(frame).unwrap();
+                let (_, message) = Message::from_bytes((&frame, 0)).unwrap();
+                let DF::ExtendedSquitterADSB(adsb) = &message.df else {
+                    unreachable!()
+                };
+                if !with_velocity && matches!(adsb.message, ME::BDS09(_)) {
+                    continue;
+                }
+                if sparse
+                    && gap.contains(&timestamp)
+                    && matches!(adsb.message, ME::BDS05 { .. })
+                {
+                    continue;
+                }
+                let mut msg = TimedMessage {
+                    timestamp,
+                    frame,
+                    message: Some(message),
+                    metadata: vec![],
+                    decode_time: None,
+                };
+                decode_sensor_position(
+                    &mut msg,
+                    &mut aircraft,
+                    &mut references,
+                    &None,
+                    false,
+                );
+                if let Some(Message {
+                    df: DF::ExtendedSquitterADSB(adsb),
+                    ..
+                }) = &msg.message
+                {
+                    if let ME::BDS05 { inner, .. } = &adsb.message {
+                        positions += usize::from(inner.latitude.is_some());
+                    }
+                }
+            }
+            positions
+        };
+        // The first two positions are odd: the 20 next ones can be decoded.
+        // About 0.5 s apart, the distance tolerance absorbs the excess speed.
+        assert_eq!(decoded(false, false), 20);
+        assert_eq!(decoded(true, false), 20);
+        // 8 s apart, it does not: without its own ground speed, the
+        // positions after the gap are rejected; with it, they are decoded.
+        assert_eq!(decoded(false, true), 1);
+        assert_eq!(decoded(true, true), 6);
+    }
 
     #[test]
     fn test_df18_coarse_position() {
