@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Vertical rate source
+
+- Fix the vertical rate source of airborne velocity messages (BDS 0,9), which
+  was inverted: ME bit 36 is 0 for a geometric source (GNSS or INS) and 1 for
+  a barometric source (DO-260B Table 2-27, ICAO Doc 9871 Table A-2-9a).
+  `vrate_src` values decoded by earlier versions are swapped.
+
 ### DF18 (TIS-B, ADS-R) decoding
 
 - Decode the ICAO/Mode A flag (IMF) of fine TIS-B (CF=2, CF=5) and ADS-R

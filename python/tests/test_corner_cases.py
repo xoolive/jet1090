@@ -109,7 +109,7 @@ class TestBDS09AirborneVelocity:
         assert rs1090.is_df17(msg)
         assert rs1090.is_bds09(msg)
         assert msg["vertical_rate"] == 64
-        assert msg["vrate_src"] == "GNSS"
+        assert msg["vrate_src"] == "barometric"
 
     def test_vertical_rate_positive_128(self) -> None:
         """Vertical rate +128 ft/min."""
@@ -117,7 +117,7 @@ class TestBDS09AirborneVelocity:
         assert rs1090.is_df17(msg)
         assert rs1090.is_bds09(msg)
         assert msg["vertical_rate"] == 128
-        assert msg["vrate_src"] == "GNSS"
+        assert msg["vrate_src"] == "barometric"
 
     def test_vertical_rate_positive_960(self) -> None:
         """Vertical rate +960 ft/min."""
@@ -125,7 +125,7 @@ class TestBDS09AirborneVelocity:
         assert rs1090.is_df17(msg)
         assert rs1090.is_bds09(msg)
         assert msg["vertical_rate"] == 960
-        assert msg["vrate_src"] == "GNSS"
+        assert msg["vrate_src"] == "barometric"
 
     def test_vertical_rate_negative_64(self) -> None:
         """Vertical rate -64 ft/min (minimum negative rate)."""
@@ -133,7 +133,7 @@ class TestBDS09AirborneVelocity:
         assert rs1090.is_df17(msg)
         assert rs1090.is_bds09(msg)
         assert msg["vertical_rate"] == -64
-        assert msg["vrate_src"] == "GNSS"
+        assert msg["vrate_src"] == "barometric"
 
     def test_vertical_rate_sign_bit(self) -> None:
         """Verify sign bit handling: same magnitude, opposite signs."""
@@ -151,14 +151,14 @@ class TestBDS09AirborneVelocity:
 
     def test_vrate_source_gnss(self) -> None:
         """Vertical rate from GNSS source."""
-        msg = rs1090.decode("8d3461cf9908388930080f948ea1")
+        msg = rs1090.decode("8D485020994409940838175B284F")
         assert rs1090.is_df17(msg)
         assert rs1090.is_bds09(msg)
         assert msg["vrate_src"] == "GNSS"
 
     def test_vrate_source_barometric(self) -> None:
         """Vertical rate from barometric source."""
-        msg = rs1090.decode("8D485020994409940838175B284F")
+        msg = rs1090.decode("8d3461cf9908388930080f948ea1")
         assert rs1090.is_df17(msg)
         assert rs1090.is_bds09(msg)
         assert msg["vrate_src"] == "barometric"

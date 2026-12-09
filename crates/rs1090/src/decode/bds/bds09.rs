@@ -116,9 +116,14 @@ pub struct AirborneVelocity {
     /// See AirborneVelocitySubType enum for subtype-specific structures.
     pub velocity: AirborneVelocitySubType,
 
-    /// Vertical Rate Source (bit 36): Per ICAO Doc 9871 Table A-2-9a
-    ///   - Barometric (0): Rate based on barometric pressure altitude
-    ///   - GNSS (1): Rate based on GNSS geometric altitude
+    /// Vertical Rate Source (bit 36): Per ICAO Doc 9871 Table A-2-9a and
+    /// DO-260B §2.2.3.2.6.1.10 (Table 2-27)
+    ///   - GNSS (0): Rate based on a geometric source (GNSS or INS)
+    ///   - Barometric (1): Rate based on barometric pressure altitude
+    ///
+    /// In fine TIS-B velocity messages (DF=18, CF=2 or CF=5), this bit is
+    /// also the GEO flag, which selects the meaning of bits 47-56 (see
+    /// [`crate::decode::tisb`]).
     pub vrate_src: VerticalRateSource,
 
     #[serde(skip, default = "Sign::positive")]
@@ -619,11 +624,13 @@ pub enum DirectionNS {
 #[repr(u8)]
 #[deku(id_type = "u8", bits = "1")]
 pub enum VerticalRateSource {
-    #[serde(rename = "barometric")]
-    BarometricPressureAltitude = 0,
-
+    /// Geometric source (GNSS or INS), DO-260B Table 2-27
     #[serde(rename = "GNSS")]
-    GeometricAltitude = 1,
+    GeometricAltitude = 0,
+
+    /// Barometric source (including blended baro/inertial), DO-260B Table 2-27
+    #[serde(rename = "barometric")]
+    BarometricPressureAltitude = 1,
 }
 
 impl fmt::Display for VerticalRateSource {
@@ -742,7 +749,7 @@ mod tests {
   Airborne velocity over ground (BDS 0,9)
   Track angle:   183°
   Groundspeed:   159 kt
-  Vertical rate: -832 ft/min barometric
+  Vertical rate: -832 ft/min GNSS
   NACv:          0
   GNSS delta:    550 ft
 "#
@@ -784,7 +791,7 @@ mod tests {
   Airborne velocity over ground (BDS 0,9)
   TAS:           375 kt
   Heading:       244°
-  Vertical rate: -2304 ft/min GNSS
+  Vertical rate: -2304 ft/min barometric
   NACv:          0
 "#
         )
@@ -804,7 +811,7 @@ mod tests {
                 assert_eq!(velocity.vertical_rate, Some(64));
                 assert_eq!(
                     velocity.vrate_src,
-                    VerticalRateSource::GeometricAltitude
+                    VerticalRateSource::BarometricPressureAltitude
                 );
                 return;
             }
@@ -822,7 +829,7 @@ mod tests {
                 assert_eq!(velocity.vertical_rate, Some(128));
                 assert_eq!(
                     velocity.vrate_src,
-                    VerticalRateSource::GeometricAltitude
+                    VerticalRateSource::BarometricPressureAltitude
                 );
                 return;
             }
@@ -840,7 +847,7 @@ mod tests {
                 assert_eq!(velocity.vertical_rate, Some(960));
                 assert_eq!(
                     velocity.vrate_src,
-                    VerticalRateSource::GeometricAltitude
+                    VerticalRateSource::BarometricPressureAltitude
                 );
                 return;
             }
@@ -872,7 +879,7 @@ mod tests {
                 assert_eq!(velocity.vertical_rate, Some(-64));
                 assert_eq!(
                     velocity.vrate_src,
-                    VerticalRateSource::GeometricAltitude
+                    VerticalRateSource::BarometricPressureAltitude
                 );
                 return;
             }
@@ -914,7 +921,7 @@ mod tests {
     fn test_vrate_source_gnss_vs_barometric() {
         // Test vertical rate source field
         // GNSS source example
-        let bytes_gnss = hex!("8d3461cf9908388930080f948ea1");
+        let bytes_gnss = hex!("8D485020994409940838175B284F");
         let (_, msg_gnss) = Message::from_bytes((&bytes_gnss, 0)).unwrap();
 
         if let ExtendedSquitterADSB(adsb_msg) = msg_gnss.df {
@@ -927,7 +934,7 @@ mod tests {
         }
 
         // Barometric source example (from existing test)
-        let bytes_baro = hex!("8D485020994409940838175B284F");
+        let bytes_baro = hex!("8d3461cf9908388930080f948ea1");
         let (_, msg_baro) = Message::from_bytes((&bytes_baro, 0)).unwrap();
 
         if let ExtendedSquitterADSB(adsb_msg) = msg_baro.df {

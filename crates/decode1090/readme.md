@@ -41,7 +41,7 @@ writes its footer.
   > decode1090 --host radarcape --port 10005
   {"timestamp":1708901277.8567717,"frame":"8d4d224260595215b81666e59d7a","df":"17","icao24":"4d2242","bds":"05","NUCp":6,"NICb":0,"altitude":16725,"source":"barometric","odd_flag":"even","lat_cpr":68316,"lon_cpr":5734}
   {"timestamp":1708901277.858925,"frame":"2000179f86b805","df":"4","altitude":36975,"icao24":"86b805"}
-  {"timestamp":1708901277.8650618,"frame":"8f400f02990c5c32f80c94b9ad6f","df":"17","icao24":"400f02","bds":"09","NACv":1,"groundspeed":416.07,"track":347.37,"vrate_src":"GNSS","vertical_rate":-128,"geo_minus_baro":-475}
+  {"timestamp":1708901277.8650618,"frame":"8f400f02990c5c32f80c94b9ad6f","df":"17","icao24":"400f02","bds":"09","NACv":1,"groundspeed":416.07,"track":347.37,"vrate_src":"barometric","vertical_rate":-128,"geo_minus_baro":-475}
   (...)
   ```
 
@@ -62,7 +62,7 @@ writes its footer.
     "NACv": 1,
     "groundspeed": 174.2,
     "track": 142.93,
-    "vrate_src": "GNSS",
+    "vrate_src": "barometric",
     "vertical_rate": -832,
     "geo_minus_baro": -175
   }
