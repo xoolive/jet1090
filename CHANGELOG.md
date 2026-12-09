@@ -1,5 +1,27 @@
 # Changelog
 
+## [Unreleased]
+
+### DF18 (TIS-B, ADS-R) decoding
+
+- Decode the ICAO/Mode A flag (IMF) of fine TIS-B (CF=2, CF=5) and ADS-R
+  (CF=6) messages into a new `imf` field, at the bit each message type
+  redefines (DO-260B §2.2.17.3, §2.2.18.4). Airborne positions no longer
+  report that bit as `NICb`.
+- Decode the NACp and NACv of TIS-B velocity messages from their own bits;
+  the geometric height difference is only reported when the GEO flag is set.
+- Decode coarse TIS-B airborne positions (CF=3): service volume ID,
+  altitude, ground track and speed, and 12-bit CPR positions. Reject TIS-B/ADS-R
+  management (CF=4) and reserved (CF=7) messages instead of decoding them as
+  DF17 payloads.
+- Reject DF18 messages with an invalid CRC, as for DF17: their PI field is
+  the parity with an interrogator identifier of 0. The demodulator already
+  required it; the decoder accepted corrupted DF18 frames from other sources.
+- Keep the CPR state of DF18 positions apart from the DF17 state of the same
+  address. Relayed positions (e.g. multilateration results re-encoded by
+  feeders, seconds late) no longer break DF17 even/odd pairs nor get rejected
+  by the speed check.
+
 ## [0.8.1] - 2026-11-10
 
 ### Release scope

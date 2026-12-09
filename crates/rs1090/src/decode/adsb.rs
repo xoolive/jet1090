@@ -62,7 +62,9 @@ impl fmt::Display for ADSB {
 /// | 30       | [`ME::AircraftOperationalCoordination`]           |
 /// | 31       | [`bds65::AircraftOperationStatus`]                |
 
-#[derive(Debug, PartialEq, Serialize, Deserialize, DekuRead, Clone)]
+#[derive(
+    Debug, PartialEq, Serialize, Deserialize, DekuRead, Clone, Default,
+)]
 pub struct Unused {
     #[deku(skip, pad_bits_after = "48", default = "true")]
     #[serde(skip)]
