@@ -56,8 +56,10 @@ def test_idcode() -> None:
 
 
 def test_df18() -> None:
-    # Referred in issue 337
-    msg = rs1090.decode("95c639eefbffffedd5fefbff4f6f")
+    # Referred in issue 337: the frame has an invalid CRC, hence rejected
+    assert rs1090.decode("95c639eefbffffedd5fefbff4f6f") is None
+    # Same payload with a valid parity
+    msg = rs1090.decode("95c639eefbffffedd5fefb566d9b")
     assert rs1090.is_df18(msg)
     assert msg["icao24"] == "c639ee"
     assert msg["tisb"] == "TISB_ADSB_RELAY"

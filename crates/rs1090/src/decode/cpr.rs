@@ -14,7 +14,7 @@
 use super::adsb::ME;
 use super::bds::bds05::AirbornePosition;
 use super::bds::bds06::SurfacePosition;
-use super::{TimedMessage, DF, ICAO};
+use super::{ControlField, TimedMessage, DF, ICAO};
 use crate::data::airports::one_airport;
 use deku::prelude::*;
 use libm::fabs;
@@ -243,9 +243,21 @@ pub struct AircraftState {
     odd_msg: Option<AirbornePosition>,
     even_ts: f64,
     even_msg: Option<AirbornePosition>,
+    /// CPR state of the DF18 messages relayed for the same address, kept
+    /// apart from the DF17 state (see [`decode_df18_position`]).
+    df18: Option<Box<AircraftState>>,
 }
 
 impl AircraftState {
+    fn new(timestamp: f64) -> Self {
+        Self {
+            timestamp,
+            odd_ts: timestamp,
+            even_ts: timestamp,
+            ..Default::default()
+        }
+    }
+
     /// The most recent barometric altitude decoded for this aircraft, in feet.
     pub fn last_altitude(&self) -> Option<i32> {
         self.last_altitude
@@ -662,28 +674,36 @@ pub fn decode_sensor_position(
     let Some(message) = &mut msg.message else {
         return;
     };
-    let (address, payload, persist) = match &mut message.df {
+    let mut reference = references.get(&serial).copied().flatten();
+    let persist = match &mut message.df {
         DF::ExtendedSquitterADSB(adsb)
             if matches!(adsb.message, ME::BDS05 { .. } | ME::BDS06 { .. }) =>
         {
-            (adsb.icao24, &mut adsb.message, update_position)
+            decode_position(
+                &mut adsb.message,
+                msg.timestamp,
+                &adsb.icao24,
+                aircraft,
+                &mut reference,
+                update_reference,
+            );
+            update_position
         }
         DF::ExtendedSquitterTisB { cf, .. }
-            if matches!(cf.me, ME::BDS05 { .. } | ME::BDS06 { .. }) =>
+            if cf.coarse.is_some()
+                || matches!(cf.me, ME::BDS05 { .. } | ME::BDS06 { .. }) =>
         {
-            (cf.aa, &mut cf.me, false)
+            decode_control_field_position(
+                cf,
+                msg.timestamp,
+                aircraft,
+                &mut reference,
+                update_reference,
+            );
+            false
         }
         _ => return,
     };
-    let mut reference = references.get(&serial).copied().flatten();
-    decode_position(
-        payload,
-        msg.timestamp,
-        &address,
-        aircraft,
-        &mut reference,
-        update_reference,
-    );
     if persist {
         if msg.metadata.is_empty() {
             references.insert(0, reference);
@@ -712,19 +732,96 @@ pub fn decode_position(
     reference: &mut Option<Position>,
     update_reference: &UpdateIf,
 ) {
-    let latest = aircraft.entry(*icao24).or_insert(AircraftState {
+    let latest = aircraft
+        .entry(*icao24)
+        .or_insert_with(|| AircraftState::new(timestamp));
+    decode_position_state(
+        message,
         timestamp,
-        pos: None,
-        last_altitude: None,
-        airport: None,
-        seen_bds: BTreeSet::new(),
-        supported_bds: BTreeSet::new(),
-        bds17_count: 0,
-        odd_ts: timestamp,
-        odd_msg: None,
-        even_ts: timestamp,
-        even_msg: None,
-    });
+        latest,
+        reference,
+        update_reference,
+    );
+}
+
+/**
+ * Decodes the position of a DF18 message (TIS-B, ADS-R, or extended squitter
+ * frames from non-transponder devices) of address `address`.
+ *
+ * DF18 positions are relayed: they may come from a ground station (radar or
+ * UAT data re-encoded on 1090 MHz) or be synthesized by a receiver (e.g.,
+ * multilateration results re-encoded by mlat-client), often seconds late and
+ * with a different accuracy. Their CPR state is therefore kept apart from the
+ * DF17 state of the same address: mixing them corrupts the even/odd pairs of
+ * the genuine ADS-B messages and gets the relayed positions rejected by the
+ * speed check.
+ */
+pub fn decode_df18_position(
+    message: &mut ME,
+    timestamp: f64,
+    address: &ICAO,
+    aircraft: &mut BTreeMap<ICAO, AircraftState>,
+    reference: &mut Option<Position>,
+    update_reference: &UpdateIf,
+) {
+    let latest = aircraft
+        .entry(*address)
+        .or_insert_with(|| AircraftState::new(timestamp))
+        .df18
+        .get_or_insert_with(|| Box::new(AircraftState::new(timestamp)));
+    decode_position_state(
+        message,
+        timestamp,
+        latest,
+        reference,
+        update_reference,
+    );
+}
+
+/// Decodes the position of a DF18 message, fine or coarse (12-bit CPR).
+pub fn decode_control_field_position(
+    cf: &mut ControlField,
+    timestamp: f64,
+    aircraft: &mut BTreeMap<ICAO, AircraftState>,
+    reference: &mut Option<Position>,
+    update_reference: &UpdateIf,
+) {
+    let Some(coarse) = &mut cf.coarse else {
+        return decode_df18_position(
+            &mut cf.me,
+            timestamp,
+            &cf.aa,
+            aircraft,
+            reference,
+            update_reference,
+        );
+    };
+    let mut message = ME::BDS05 {
+        tc: 0,
+        inner: coarse.airborne(),
+    };
+    decode_df18_position(
+        &mut message,
+        timestamp,
+        &cf.aa,
+        aircraft,
+        reference,
+        update_reference,
+    );
+    if let ME::BDS05 { inner, .. } = message {
+        coarse.latitude = inner.latitude;
+        coarse.longitude = inner.longitude;
+    }
+}
+
+/// Decodes the CPR position in `message` against the state of one aircraft.
+fn decode_position_state(
+    message: &mut ME,
+    timestamp: f64,
+    latest: &mut AircraftState,
+    reference: &mut Option<Position>,
+    update_reference: &UpdateIf,
+) {
     match message {
         ME::BDS05 {
             tc: _,
@@ -949,14 +1046,15 @@ pub fn decode_positions(
                         &mut reference,
                         update_reference,
                     ),
-                    DF::ExtendedSquitterTisB { cf, .. } => decode_position(
-                        &mut cf.me,
-                        msg.timestamp,
-                        &cf.aa,
-                        &mut aircraft,
-                        &mut reference,
-                        update_reference,
-                    ),
+                    DF::ExtendedSquitterTisB { cf, .. } => {
+                        decode_control_field_position(
+                            cf,
+                            msg.timestamp,
+                            &mut aircraft,
+                            &mut reference,
+                            update_reference,
+                        )
+                    }
                     _ => {}
                 }
             }
@@ -971,6 +1069,70 @@ mod tests {
     use crate::prelude::*;
     use approx::assert_relative_eq;
     use hexlit::hex;
+
+    #[test]
+    fn test_df18_coarse_position() {
+        // 12-bit CPR values from DO-260B Table 2-220: (-84.25°, 60°)
+        let mut aircraft = BTreeMap::new();
+        let mut reference = None;
+        let mut position = None;
+        for frame in [
+            hex!("93abcdef8aa2141ef55d55a91ac8"),
+            hex!("93abcdef8aa2141f314aab1a4269"),
+        ] {
+            let (_, mut msg) = Message::from_bytes((&frame, 0)).unwrap();
+            let DF::ExtendedSquitterTisB { cf, .. } = &mut msg.df else {
+                panic!("Expected DF18");
+            };
+            decode_control_field_position(
+                cf,
+                1796622489.,
+                &mut aircraft,
+                &mut reference,
+                &None,
+            );
+            let coarse = cf.coarse.unwrap();
+            position = coarse.latitude.zip(coarse.longitude);
+        }
+        let (latitude, longitude) = position.expect("coarse pair decoded");
+        assert_relative_eq!(latitude, -84.25, epsilon = 1e-2);
+        assert_relative_eq!(longitude, 60., epsilon = 1e-2);
+    }
+
+    #[test]
+    fn test_df18_state_apart_from_df17() {
+        // mlat-client sends an even and an odd frame with the same timestamp
+        let mut aircraft = BTreeMap::new();
+        let mut reference = None;
+        let mut position = None;
+        for frame in [
+            hex!("92484cb79051715c744a9e2c0213"),
+            hex!("92484cb7905174df2e48e262e6ed"),
+        ] {
+            let (_, mut msg) = Message::from_bytes((&frame, 0)).unwrap();
+            let DF::ExtendedSquitterTisB { cf, .. } = &mut msg.df else {
+                panic!("Expected DF18");
+            };
+            decode_df18_position(
+                &mut cf.me,
+                1796622489.025,
+                &cf.aa,
+                &mut aircraft,
+                &mut reference,
+                &None,
+            );
+            if let ME::BDS05 { inner, .. } = &cf.me {
+                position = inner.latitude.zip(inner.longitude);
+            }
+        }
+        let (latitude, longitude) = position.expect("DF18 pair decoded");
+        assert!((43. ..53.).contains(&latitude));
+        assert!((-2. ..8.).contains(&longitude));
+        // The DF17 state of the same address is left untouched
+        let state = &aircraft[&ICAO(0x484cb7)];
+        assert!(state.last_position().is_none());
+        assert!(state.even_msg.is_none() && state.odd_msg.is_none());
+    }
 
     #[test]
     fn test_live_reference_policy_and_sensor_propagation() {
@@ -1025,7 +1187,11 @@ mod tests {
                             cf: ControlField {
                                 field_type: ControlFieldType::ADSB_ES_NT,
                                 aa: adsb.icao24,
+                                me_bits: 0,
                                 me: adsb.message,
+                                imf: None,
+                                nac_p: None,
+                                coarse: None,
                             },
                             pi: ICAO(0),
                         };

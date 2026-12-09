@@ -156,7 +156,7 @@ pub struct AirbornePosition {
 /// Returns:
 /// - Some(altitude): Altitude in feet (can be negative)
 /// - None: Altitude not available
-fn decode_ac12<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
+pub(crate) fn decode_ac12<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
     reader: &mut Reader<R>,
 ) -> Result<Option<i32>, DekuError> {
     let num = u16::from_reader_with_ctx(

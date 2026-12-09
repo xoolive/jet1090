@@ -6,6 +6,7 @@ pub mod cpr;
 pub mod crc;
 pub mod flarm;
 pub mod time;
+pub mod tisb;
 
 use adsb::{ADSB, ME};
 use commb::{DF20DataSelector, DF21DataSelector};
@@ -516,10 +517,14 @@ impl DekuReader<'_> for Message {
         remaining_bytes.extend_from_slice(&res);
 
         let crc = modes_checksum(&remaining_bytes, bit_len)?;
-        // Also the CRC must be 0 for ADS-B (DF=17) messages
+        // The CRC must be 0 for extended squitters (DF=17 and DF=18): their
+        // PI field is the parity with an interrogator identifier of 0
         match (df, crc) {
             (17, c) if c > 0 => Err(DekuError::Assertion(
                 format!("Invalid CRC in ADS-B message: {c}").into(),
+            )),
+            (18, c) if c > 0 => Err(DekuError::Assertion(
+                format!("Invalid CRC in DF18 message: {c}").into(),
             )),
             _ => {
                 // Restart reading by creating a new cursor/reader (with context)
@@ -1150,16 +1155,157 @@ pub enum UtilityMessageType {
 }
 
 /// The control field in TIS-B messages (DF=18)
-#[derive(Debug, PartialEq, Serialize, Deserialize, DekuRead, Clone)]
+///
+/// Formats follow DO-260B §2.2.3.2.1.3 (Table 2-11), §2.2.17.3 (TIS-B) and
+/// §2.2.18.4 (ADS-R). The "ME" field of fine TIS-B (CF=2, CF=5) and ADS-R
+/// (CF=6) messages follows the DF=17 layout, except for the ICAO/Mode A flag
+/// (IMF) which replaces one bit of each message: it is decoded into
+/// [`ControlField::imf`] rather than in the DF=17 meaning of that bit. TIS-B
+/// velocity messages also carry NACp, NACv and SIL in their own bits (see
+/// the [`tisb`] module).
+///
+/// Coarse TIS-B airborne positions (CF=3) have their own layout, decoded into
+/// [`ControlField::coarse`]; `me` is then [`ME::NoPosition`]. TIS-B/ADS-R
+/// management (CF=4) and reserved (CF=7) messages are rejected rather than
+/// decoded as DF=17 payloads.
+#[derive(Debug, PartialEq, Deserialize, DekuRead, Clone)]
 pub struct ControlField {
     #[serde(rename = "tisb")]
+    #[deku(assert = "field_type.is_supported()")]
     pub field_type: ControlFieldType,
     /// AA: Address, Announced
     #[serde(rename = "icao24")]
     pub aa: ICAO,
+    /// The raw 56 bits of the ME field
+    #[deku(bits = "56", endian = "big")]
+    #[serde(skip)]
+    me_bits: u64,
     /// ME: message, extended squitter
+    #[deku(reader = "Self::read_me(field_type, *me_bits)")]
     #[serde(flatten)]
     pub me: ME,
+    /// IMF: ICAO/Mode A flag (DO-260B §2.2.17.3.1.2, §2.2.18.4)
+    ///
+    /// For TIS-B and ADS-R messages carrying it, `false` means the AA field
+    /// is an ICAO 24-bit address; `true` means it is a Mode A code and track
+    /// file number (TIS-B), or an anonymous, vehicle or obstacle address
+    /// (ADS-R).
+    #[deku(skip, default = "Self::read_imf(field_type, me, *me_bits)")]
+    #[serde(default)]
+    pub imf: Option<bool>,
+    /// NACp of TIS-B velocity messages (ME bits 10-13)
+    #[deku(skip, default = "Self::read_nac_p(field_type, me, *me_bits)")]
+    #[serde(rename = "NACp", default)]
+    pub nac_p: Option<u8>,
+    /// Coarse TIS-B airborne position (CF=3)
+    #[deku(
+        skip,
+        default = "(*field_type == ControlFieldType::TISB_COARSE)
+            .then(|| tisb::CoarsePosition::from_me(*me_bits))"
+    )]
+    #[serde(skip)]
+    pub coarse: Option<tisb::CoarsePosition>,
+}
+
+impl Serialize for ControlField {
+    fn serialize<S: Serializer>(
+        &self,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Fine<'a> {
+            tisb: &'a ControlFieldType,
+            icao24: &'a ICAO,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            imf: Option<bool>,
+            #[serde(rename = "NACp", skip_serializing_if = "Option::is_none")]
+            nac_p: Option<u8>,
+            #[serde(flatten)]
+            me: &'a ME,
+        }
+        #[derive(Serialize)]
+        struct Coarse<'a> {
+            tisb: &'a ControlFieldType,
+            icao24: &'a ICAO,
+            imf: bool,
+            #[serde(flatten)]
+            coarse: &'a tisb::CoarsePosition,
+        }
+        match &self.coarse {
+            Some(coarse) => Coarse {
+                tisb: &self.field_type,
+                icao24: &self.aa,
+                imf: tisb::me_bits(self.me_bits, 1, 1) == 1,
+                coarse,
+            }
+            .serialize(serializer),
+            None => Fine {
+                tisb: &self.field_type,
+                icao24: &self.aa,
+                imf: self.imf,
+                nac_p: self.nac_p,
+                me: &self.me,
+            }
+            .serialize(serializer),
+        }
+    }
+}
+
+impl ControlField {
+    /// Decodes the ME field with the DF=17 decoders, then fixes the fields
+    /// laid out differently in TIS-B and ADS-R messages.
+    fn read_me(
+        field_type: &ControlFieldType,
+        me_bits: u64,
+    ) -> Result<ME, DekuError> {
+        if *field_type == ControlFieldType::TISB_COARSE {
+            return Ok(ME::NoPosition(adsb::Unused::default()));
+        }
+        let bytes = &me_bits.to_be_bytes()[1..];
+        let (_, mut me) = ME::from_bytes((bytes, 0))?;
+        if field_type.has_imf() {
+            if let ME::BDS05 { inner, .. } = &mut me {
+                // ME bit 8 is the IMF, not the SAF or NIC supplement-B
+                inner.saf_or_nicb = None;
+            }
+        }
+        if field_type.is_fine_tisb() {
+            tisb::fix_velocity(&mut me, me_bits);
+        }
+        Ok(me)
+    }
+
+    /// The IMF bit position in the ME field depends on the message type.
+    fn read_imf(
+        field_type: &ControlFieldType,
+        me: &ME,
+        me_bits: u64,
+    ) -> Option<bool> {
+        if *field_type == ControlFieldType::TISB_COARSE {
+            return Some(tisb::me_bits(me_bits, 1, 1) == 1);
+        }
+        if !field_type.has_imf() {
+            return None;
+        }
+        let bit = match me {
+            ME::BDS05 { .. } => 8,
+            ME::BDS06 { .. } => 21,
+            ME::BDS09(_) => 9,
+            ME::BDS61(_) | ME::BDS65(_) => 56,
+            ME::BDS62(_) => 51,
+            _ => return None,
+        };
+        Some(tisb::me_bits(me_bits, bit, 1) == 1)
+    }
+
+    fn read_nac_p(
+        field_type: &ControlFieldType,
+        me: &ME,
+        me_bits: u64,
+    ) -> Option<u8> {
+        (field_type.is_fine_tisb() && matches!(me, ME::BDS09(_)))
+            .then(|| tisb::me_bits(me_bits, 10, 4) as u8)
+    }
 }
 
 impl fmt::Display for ControlField {
@@ -1189,23 +1335,41 @@ pub enum ControlFieldType {
     #[deku(id = "3")]
     TISB_COARSE,
 
-    /// Code 4, Coarse Format TIS-B Message
+    /// Code 4, TIS-B and ADS-R Management Message
     #[deku(id = "4")]
     TISB_MANAGE,
 
-    /// Code 5, TIS-B Message for replay ADS-B Message
-    ///
-    /// Anonymous 24-bit addresses
+    /// Code 5, Fine Format TIS-B Message, non-ICAO 24-bit address
     #[deku(id = "5")]
     TISB_ADSB_RELAY,
 
-    /// Code 6, TIS-B Message, Same as DF=17
+    /// Code 6, ADS-R (rebroadcast) Message, same format as DF=17
     #[deku(id = "6")]
     TISB_ADSB,
 
     /// Code 7, Reserved
     #[deku(id = "7")]
     Reserved,
+}
+
+impl ControlFieldType {
+    /// Whether the message is decoded (not management nor reserved)
+    fn is_supported(&self) -> bool {
+        !matches!(self, Self::TISB_MANAGE | Self::Reserved)
+    }
+
+    /// Whether the message is a fine TIS-B message
+    fn is_fine_tisb(&self) -> bool {
+        matches!(self, Self::TISB_FINE | Self::TISB_ADSB_RELAY)
+    }
+
+    /// Whether the ME field carries an ICAO/Mode A flag (IMF)
+    fn has_imf(&self) -> bool {
+        matches!(
+            self,
+            Self::TISB_FINE | Self::TISB_ADSB_RELAY | Self::TISB_ADSB
+        )
+    }
 }
 
 impl fmt::Display for ControlFieldType {
@@ -1215,7 +1379,8 @@ impl fmt::Display for ControlFieldType {
             Self::TISB_COARSE | Self::TISB_ADSB_RELAY | Self::TISB_FINE => {
                 "(TIS-B)"
             }
-            Self::TISB_MANAGE | Self::TISB_ADSB => "(ADS-R)",
+            Self::TISB_MANAGE => "(TIS-B/ADS-R management)",
+            Self::TISB_ADSB => "(ADS-R)",
             Self::Reserved => "(unknown addressing scheme)",
         };
         write!(f, "{s_type}")
@@ -1595,8 +1760,11 @@ mod tests {
 
     #[test]
     fn test_df18() {
-        // Referred in issue 337
+        // Referred in issue 337: the frame has an invalid CRC, hence rejected
         let bytes = hex!("95c639eefbffffedd5fefbff4f6f");
+        assert!(Message::from_bytes((&bytes, 0)).is_err());
+        // Same payload with a valid parity, to check serialization
+        let bytes = hex!("95c639eefbffffedd5fefb566d9b");
         let (_, msg) = Message::from_bytes((&bytes, 0)).unwrap();
         if let DF::ExtendedSquitterTisB { cf, .. } = &msg.df {
             assert_eq!(format!("{}", cf.aa), "c639ee");
@@ -1615,6 +1783,110 @@ mod tests {
             return;
         }
         unreachable!();
+    }
+
+    #[test]
+    fn test_df18_imf() {
+        // Fine TIS-B airborne position, IMF=1 (Mode A code and track number):
+        // UAT traffic re-encoded on 1090 MHz by a receiver
+        let bytes = hex!("924b1b2f910ff71cb1d97fed1fd8");
+        let (_, msg) = Message::from_bytes((&bytes, 0)).unwrap();
+        let DF::ExtendedSquitterTisB { cf, .. } = &msg.df else {
+            panic!("Expected DF18");
+        };
+        assert_eq!(cf.field_type, ControlFieldType::TISB_FINE);
+        assert_eq!(cf.imf, Some(true));
+        let ME::BDS05 { inner, .. } = &cf.me else {
+            panic!("Expected BDS05");
+        };
+        // ME bit 8 is the IMF, not the NIC supplement-B
+        assert_eq!(inner.saf_or_nicb, None);
+        let json = serde_json::to_value(&msg).unwrap();
+        assert_eq!(json["imf"], true);
+        assert!(json.get("NICb").is_none());
+
+        // Same with IMF=0 (ICAO address): multilateration results
+        // re-encoded by mlat-client, position then velocity (ME bit 9)
+        for frame in [
+            hex!("92484cb79051715c744a9e2c0213"),
+            hex!("92484cb799042130d00000dacb74"),
+        ] {
+            let (_, msg) = Message::from_bytes((&frame, 0)).unwrap();
+            let DF::ExtendedSquitterTisB { cf, .. } = &msg.df else {
+                panic!("Expected DF18");
+            };
+            assert_eq!(cf.imf, Some(false));
+        }
+
+        // No IMF for messages from non-transponder devices
+        let bytes = hex!("903a33ff40100858d34ff3cce976");
+        let (_, msg) = Message::from_bytes((&bytes, 0)).unwrap();
+        let DF::ExtendedSquitterTisB { cf, .. } = &msg.df else {
+            panic!("Expected DF18");
+        };
+        assert_eq!(cf.imf, None);
+        let json = serde_json::to_value(&msg).unwrap();
+        assert!(json.get("imf").is_none());
+    }
+
+    #[test]
+    fn test_df18_management_rejected() {
+        // TIS-B/ADS-R management (CF=4) and reserved (CF=7) messages do not
+        // follow the DF17 layout: they must not be decoded as such.
+        for frame in [
+            hex!("94484cb79051715c744a9e2c0213"),
+            hex!("97484cb79051715c744a9e2c0213"),
+        ] {
+            assert!(Message::from_bytes((&frame, 0)).is_err());
+        }
+    }
+
+    #[test]
+    fn test_df18_coarse() {
+        // Coarse TIS-B airborne position (CF=3), IMF=1, SVID=5, 15000 ft,
+        // track 90°, ground speed in [432, 464[ kts, even format; CPR values
+        // from DO-260B Table 2-220 (-84.25°, 60°)
+        let bytes = hex!("93abcdef8aa2141ef55d55a91ac8");
+        let (_, msg) = Message::from_bytes((&bytes, 0)).unwrap();
+        let DF::ExtendedSquitterTisB { cf, .. } = &msg.df else {
+            panic!("Expected DF18");
+        };
+        assert_eq!(cf.field_type, ControlFieldType::TISB_COARSE);
+        assert_eq!(cf.imf, Some(true));
+        let coarse = cf.coarse.expect("coarse position");
+        assert_eq!(coarse.svid, 5);
+        assert_eq!(coarse.alt, Some(15000));
+        assert_eq!(coarse.track, Some(90.));
+        assert_eq!(coarse.groundspeed, Some(448.));
+        assert_eq!(coarse.parity, cpr::CPRFormat::Even);
+        assert_eq!((coarse.lat_cpr, coarse.lon_cpr), (0xF55, 0xD55));
+        let json = serde_json::to_value(&msg).unwrap();
+        assert_eq!(json["tisb"], "TISB_COARSE");
+        assert_eq!(json["imf"], true);
+        assert_eq!(json["svid"], 5);
+        assert_eq!(json["altitude"], 15000);
+        assert!(json.get("bds").is_none());
+    }
+
+    #[test]
+    fn test_df18_tisb_velocity() {
+        // Fine TIS-B velocity: NACp in ME bits 10-13 (10), GEO flag 0, so
+        // NACv in bits 48-50 (2) and no geometric height difference
+        let bytes = hex!("92484cb799542130c000801a5177");
+        let (_, msg) = Message::from_bytes((&bytes, 0)).unwrap();
+        let DF::ExtendedSquitterTisB { cf, .. } = &msg.df else {
+            panic!("Expected DF18");
+        };
+        assert_eq!(cf.imf, Some(false));
+        assert_eq!(cf.nac_p, Some(10));
+        let ME::BDS09(velocity) = &cf.me else {
+            panic!("Expected BDS09");
+        };
+        assert_eq!(velocity.nac_v, 2);
+        assert_eq!(velocity.geo_minus_baro, None);
+        let json = serde_json::to_value(&msg).unwrap();
+        assert_eq!(json["NACp"], 10);
+        assert_eq!(json["NACv"], 2);
     }
 
     #[test]
