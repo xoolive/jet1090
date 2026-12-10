@@ -155,11 +155,7 @@ fn get_params() -> Result<SshConfig, BoxError> {
     let mut reader = BufReader::new(file);
 
     SshConfig::default()
-        .parse(
-            &mut reader,
-            ParseRule::ALLOW_UNKNOWN_FIELDS
-                | ParseRule::ALLOW_UNSUPPORTED_FIELDS,
-        )
+        .parse(&mut reader, ParseRule::ALLOW_UNKNOWN_FIELDS)
         .map_err(|error| {
             BoxError::from(format!(
                 "Failed to parse {}: {error}",
