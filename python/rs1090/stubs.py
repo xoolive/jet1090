@@ -226,7 +226,7 @@ class DF17_BDS08(TypedDict):
     df: Literal["17"]
     icao24: str
     bds: Literal["08"]
-    wake_vortex: Literal[
+    category: Literal[
         "n/a",
         "Surface emergency vehicle",
         "Surface service vehicle",
@@ -377,7 +377,7 @@ class DF18_BDS08(TypedDict):
     ]
     icao24: str
     bds: Literal["08"]
-    wake_vortex: Literal[
+    category: Literal[
         "n/a",
         "Surface emergency vehicle",
         "Surface service vehicle",

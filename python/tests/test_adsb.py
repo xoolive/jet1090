@@ -7,11 +7,11 @@ def test_icao24() -> None:
     assert rs1090.decode("8D406B902015A678D4D220AA4BDA")["icao24"] == "406b90"
 
 
-def test_wake_vortex() -> None:
+def test_category() -> None:
     msg = rs1090.decode("8D406B902015A678D4D220AA4BDA")
     assert rs1090.is_df17(msg)
     assert rs1090.is_bds08(msg)
-    assert msg["wake_vortex"] == "n/a"
+    assert msg["category"] == "n/a"
 
 
 def test_adsb_callsign() -> None:

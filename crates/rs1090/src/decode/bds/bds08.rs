@@ -6,7 +6,8 @@ use tracing::{debug, trace};
 /**
  * ## Aircraft Identification and Category (BDS 0,8)
  *
- * Extended squitter message providing aircraft callsign and wake vortex category.  
+ * Extended squitter message providing the callsign and the ADS-B emitter
+ * category (DO-260B §2.2.3.2.5.2).
  * Per ICAO Doc 9871 Table A-2-8: BDS code 0,8 — Extended squitter aircraft
  * identification and category
  *
@@ -22,7 +23,7 @@ use tracing::{debug, trace};
  *   * TC=3 (B): Aircraft without engines - gliders, ultralights, etc. (set B)
  *   * TC=4 (A): Normal aircraft (category set A)
  * - CA (bits 6-8): Aircraft/Vehicle Category (3 bits)
- *   * Combined with TC to determine wake vortex category
+ *   * Combined with TC to determine the emitter category
  * - C1-C8 (bits 9-56): Eight 6-bit characters encoding callsign
  *
  * Character Encoding per Annex 10 Vol IV Table 3-8:
@@ -32,7 +33,7 @@ use tracing::{debug, trace};
  * - Trailing spaces typically omitted from callsign string
  * - Callsign should be flight plan identification or aircraft registration
  *
- * Wake Vortex Categories (TC=4, Category Set A):
+ * Emitter Categories (TC=4, Category Set A):
  * - CA=0: No category information
  * - CA=1: Light (< 7,031 kg / 15,500 lbs) → ICAO WTC L
  * - CA=2: Medium 1 (7,031 to 34,019 kg) → ICAO WTC M
@@ -42,7 +43,8 @@ use tracing::{debug, trace};
  * - CA=6: High performance (>5g accel, >400 kt)
  * - CA=7: Rotorcraft
  *
- * Note: ADS-B wake vortex categories differ from ICAO WTC definitions.
+ * Note: only codes 1 to 5 of set A relate to wake vortex, and they differ
+ * from ICAO WTC definitions.
  */
 
 #[derive(Debug, PartialEq, DekuRead, Serialize, Deserialize, Clone)]
@@ -54,17 +56,20 @@ pub struct AircraftIdentification {
     pub tc: Typecode,
 
     /// Aircraft/Vehicle Category (bits 6-8): Per ICAO Doc 9871 Table A-2-8  
-    /// 3-bit field combined with TC to determine wake vortex category.  
-    /// See wake_vortex() function for complete category mapping.
+    /// 3-bit field combined with TC to determine the emitter category.  
+    /// See [`emitter_category`] for the complete category mapping.
     #[deku(bits = "3")]
     #[serde(skip)]
     pub ca: u8,
 
-    /// Wake Vortex Category: Derived from TC and CA fields  
+    /// ADS-B emitter category: Derived from TC and CA fields  
     /// Per ICAO Doc 9871 Table A-2-8 category sets A, B, C, D.  
-    /// Note: ADS-B categories differ from ICAO Wake Turbulence Category (WTC).
-    #[deku(reader = "wake_vortex(*tc, *ca)")]
-    pub wake_vortex: WakeVortex,
+    /// Note: ADS-B categories differ from ICAO Wake Turbulence Category (WTC).  
+    /// Serialized as `category`; `wake_vortex`, its former name, is still
+    /// accepted when deserializing.
+    #[deku(reader = "emitter_category(*tc, *ca)")]
+    #[serde(alias = "wake_vortex")]
+    pub category: EmitterCategory,
 
     /// Callsign (bits 9-56): Aircraft identification per ICAO Doc 9871 Table A-2-32  
     /// Eight 6-bit characters using IA-5 subset (Annex 10 Vol IV Table 3-8).
@@ -129,11 +134,11 @@ impl TryFrom<u8> for Typecode {
 }
 
 /**
- * Decode wake vortex category from Type Code (TC) and Category (CA)
+ * Decode the ADS-B emitter category from Type Code (TC) and Category (CA)
  *
  * Per ICAO Doc 9871 Table A-2-8: Aircraft/vehicle category coding
  *
- * The CA value (3 bits) combined with TC value determines wake vortex category.
+ * The CA value (3 bits) combined with TC value determines the emitter category.
  * Four category sets are defined:
  *
  * **Set A (TC=4)**: Normal aircraft
@@ -169,14 +174,14 @@ impl TryFrom<u8> for Typecode {
  *
  * **Set D (TC=1)**: Reserved
  *
- * Note: ADS-B wake vortex categories differ from ICAO Wake Turbulence
+ * Note: the wake vortex categories of set A differ from ICAO Wake Turbulence
  * Category (WTC) definitions:
  * - ICAO WTC L ≈ ADS-B (TC=4, CA=1)
  * - ICAO WTC M ≈ ADS-B (TC=4, CA=2 or CA=3)
  * - ICAO WTC H/J ≈ ADS-B (TC=4, CA=5)
  */
 #[derive(Debug, PartialEq, Serialize, Deserialize, Copy, Clone)]
-pub enum WakeVortex {
+pub enum EmitterCategory {
     Reserved,
 
     // Category C
@@ -237,7 +242,7 @@ pub enum WakeVortex {
     Rotorcraft,
 }
 
-impl fmt::Display for WakeVortex {
+impl fmt::Display for EmitterCategory {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let string = match &self {
             Self::Reserved => "Reserved",
@@ -268,34 +273,41 @@ impl fmt::Display for WakeVortex {
     }
 }
 
-/// Decode wake vortex category from Type Code (TC) and Category (CA)
-pub fn wake_vortex(tc: Typecode, ca: u8) -> Result<WakeVortex, DekuError> {
-    let wake_vortex = match (tc, ca) {
-        (Typecode::D, _) => WakeVortex::Reserved,
-        (_, 0) => WakeVortex::NoInformation,
-        (Typecode::C, 1) => WakeVortex::EmergencyVehicle,
-        (Typecode::C, 2) => WakeVortex::ServiceVehicle,
-        (Typecode::C, 3) => WakeVortex::PointObstacle,
-        (Typecode::C, 4) => WakeVortex::ClusterObstacle,
-        (Typecode::C, 5) => WakeVortex::LineObstacle,
-        (Typecode::C, _) => WakeVortex::Reserved,
-        (Typecode::B, 1) => WakeVortex::Glider,
-        (Typecode::B, 2) => WakeVortex::Lighter,
-        (Typecode::B, 3) => WakeVortex::Parachutist,
-        (Typecode::B, 4) => WakeVortex::Ultralight,
-        (Typecode::B, 5) => WakeVortex::Reserved,
-        (Typecode::B, 6) => WakeVortex::Unmanned,
-        (Typecode::B, 7) => WakeVortex::Space,
-        (Typecode::A, 1) => WakeVortex::Light,
-        (Typecode::A, 2) => WakeVortex::Medium1,
-        (Typecode::A, 3) => WakeVortex::Medium2,
-        (Typecode::A, 4) => WakeVortex::HighVortex,
-        (Typecode::A, 5) => WakeVortex::Heavy,
-        (Typecode::A, 6) => WakeVortex::HighPerformance,
-        (Typecode::A, 7) => WakeVortex::Rotorcraft,
-        _ => WakeVortex::Reserved, // only 3 bits anyway
+/// Former name of [`EmitterCategory`].
+#[deprecated(note = "renamed to EmitterCategory")]
+pub type WakeVortex = EmitterCategory;
+
+/// Decode the ADS-B emitter category from Type Code (TC) and Category (CA)
+pub fn emitter_category(
+    tc: Typecode,
+    ca: u8,
+) -> Result<EmitterCategory, DekuError> {
+    let category = match (tc, ca) {
+        (Typecode::D, _) => EmitterCategory::Reserved,
+        (_, 0) => EmitterCategory::NoInformation,
+        (Typecode::C, 1) => EmitterCategory::EmergencyVehicle,
+        (Typecode::C, 2) => EmitterCategory::ServiceVehicle,
+        (Typecode::C, 3) => EmitterCategory::PointObstacle,
+        (Typecode::C, 4) => EmitterCategory::ClusterObstacle,
+        (Typecode::C, 5) => EmitterCategory::LineObstacle,
+        (Typecode::C, _) => EmitterCategory::Reserved,
+        (Typecode::B, 1) => EmitterCategory::Glider,
+        (Typecode::B, 2) => EmitterCategory::Lighter,
+        (Typecode::B, 3) => EmitterCategory::Parachutist,
+        (Typecode::B, 4) => EmitterCategory::Ultralight,
+        (Typecode::B, 5) => EmitterCategory::Reserved,
+        (Typecode::B, 6) => EmitterCategory::Unmanned,
+        (Typecode::B, 7) => EmitterCategory::Space,
+        (Typecode::A, 1) => EmitterCategory::Light,
+        (Typecode::A, 2) => EmitterCategory::Medium1,
+        (Typecode::A, 3) => EmitterCategory::Medium2,
+        (Typecode::A, 4) => EmitterCategory::HighVortex,
+        (Typecode::A, 5) => EmitterCategory::Heavy,
+        (Typecode::A, 6) => EmitterCategory::HighPerformance,
+        (Typecode::A, 7) => EmitterCategory::Rotorcraft,
+        _ => EmitterCategory::Reserved, // only 3 bits anyway
     };
-    Ok(wake_vortex)
+    Ok(category)
 }
 
 /// Character lookup table for 6-bit IA-5 subset encoding
@@ -359,14 +371,14 @@ impl fmt::Display for AircraftIdentification {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "  Aircraft identification and category (BDS 0,8)")?;
         writeln!(f, "  Callsign:      {}", self.callsign)?;
-        writeln!(f, "  Category:      {}", self.wake_vortex)?;
+        writeln!(f, "  Category:      {}", self.category)?;
         Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Typecode;
+    use super::{AircraftIdentification, EmitterCategory, Typecode};
     use crate::prelude::*;
     use hexlit::hex;
 
@@ -381,7 +393,7 @@ mod tests {
                         tc,
                         ca,
                         callsign,
-                        wake_vortex,
+                        category,
                     },
                 ..
             } = adsb_msg.message
@@ -389,7 +401,7 @@ mod tests {
                 // Check type code and category directly
                 assert_eq!(tc, Typecode::A);
                 assert_eq!(ca, 0);
-                assert_eq!(format!("{wake_vortex}"), "No category information");
+                assert_eq!(format!("{category}"), "No category information");
                 assert_eq!(callsign, "EZY85MH");
                 return;
             }
@@ -430,7 +442,19 @@ mod tests {
             let (_, msg) = Message::from_bytes((&bytes, 0)).unwrap();
             let json = serde_json::to_value(&msg).unwrap();
             assert_eq!(json["callsign"], callsign);
-            assert_eq!(json["wake_vortex"], category);
+            assert_eq!(json["category"], category);
         }
+    }
+
+    #[test]
+    fn test_category_alias() {
+        // JSONL files written before the rename still deserialize
+        let old =
+            r#"{"wake_vortex":"Surface service vehicle","callsign":"CSA4"}"#;
+        let msg: AircraftIdentification = serde_json::from_str(old).unwrap();
+        assert_eq!(msg.category, EmitterCategory::ServiceVehicle);
+        let new = serde_json::to_value(&msg).unwrap();
+        assert_eq!(new["category"], "Surface service vehicle");
+        assert!(new.get("wake_vortex").is_none());
     }
 }
