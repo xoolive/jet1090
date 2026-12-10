@@ -7,11 +7,11 @@ describe("ADSB Decoding Tests", () => {
     expect(msg.icao24).toBe("406b90");
   });
 
-  test("wake vortex", () => {
+  test("category", () => {
     const msg = decode("8D406B902015A678D4D220AA4BDA");
     expect(msg.df).toBe("17");
     expect(msg.bds).toBe("08");
-    expect(msg.wake_vortex).toBe("n/a");
+    expect(msg.category).toBe("n/a");
   });
 
   test("adsb callsign", () => {

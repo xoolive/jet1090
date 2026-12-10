@@ -18,8 +18,14 @@
   (BDS 0,8), shifted by one: CA=2 is a surface service vehicle and CA=3 a
   point obstacle (DO-260B Table 2-17), not the reverse. CA=4 and CA=5 are now
   decoded as cluster and line obstacles, CA=6 and CA=7 as reserved.
-- The `"Obstruction"` value of `wake_vortex` is replaced by
-  `"Point obstacle"`, `"Cluster obstacle"` and `"Line obstacle"`.
+- The `"Obstruction"` value is replaced by `"Point obstacle"`,
+  `"Cluster obstacle"` and `"Line obstacle"`.
+- Rename the `wake_vortex` field of BDS 0,8 messages to `category`: it is the
+  ADS-B emitter category (DO-260B §2.2.3.2.5.2), which also covers gliders,
+  drones, surface vehicles and obstacles. `wake_vortex` is still accepted when
+  deserializing older JSON. In Rust, `WakeVortex` becomes `EmitterCategory`
+  (the old name remains as a deprecated alias) and `wake_vortex()` becomes
+  `emitter_category()`. The `wake_vortex` hazard of BDS 4,5 is unchanged.
 
 ### Vertical rate source
 
