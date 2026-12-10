@@ -139,7 +139,7 @@ def decode(msg: str, common: Any = py_common) -> dict[str, Any]:
                 decoded["alt_source"] = alt_source
                 decoded["barometric_setting"] = baro
                 decoded["selected_hdg"] = hdg
-                if not (common.bin2int((common.hex2bin(msg)[32:])[46]) == 0):
+                if common.bin2int(common.hex2bin(msg)[32:][46]) != 0:
                     decoded["autopilot"] = (
                         types_29[autopilot] if autopilot else None
                     )

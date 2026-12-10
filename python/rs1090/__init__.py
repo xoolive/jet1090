@@ -1,41 +1,29 @@
 from __future__ import annotations
 
 import pickle
+from collections.abc import Callable, Sequence
+from itertools import batched
 from typing import (
     Any,
-    Callable,
-    Iterable,
-    ParamSpec,
-    Sequence,
-    TypeVar,
     cast,
     overload,
 )
 
+from . import _rust
 from ._rust import (
     aircraft_information,
     decode_1090,
     decode_1090_vec,
     decode_1090_with_reference,
     decode_1090t_vec,
-    decode_bds05,
-    decode_bds10,
-    decode_bds17,
-    decode_bds18,
-    decode_bds19,
-    decode_bds20,
-    decode_bds21,
-    decode_bds30,
-    decode_bds40,
-    decode_bds44,
-    decode_bds45,
-    decode_bds50,
-    decode_bds60,
-    decode_bds65,
     decode_flarm,
     decode_flarm_vec,
 )
 from .stubs import (
+    DF17_BDS05,
+    DF17_BDS65,
+    DF20,
+    DF21,
     Flarm,
     Message,
     is_bds05,
@@ -64,27 +52,8 @@ from .stubs import (
     is_df21,
 )
 
-try:
-    # new in Python 3.12
-    from itertools import batched  # type: ignore[attr-defined]
-except ImportError:
-    from itertools import islice
 
-    T = TypeVar("T")
-
-    def batched(iterable: Sequence[T], n: int) -> Iterable[tuple[T, ...]]:
-        # batched('ABCDEFG', 3) --> ABC DEF G
-        if n < 1:
-            raise ValueError("n must be at least one")
-        it = iter(iterable)
-        while batch := tuple(islice(it, n)):
-            yield batch
-
-
-P = ParamSpec("P")
-
-
-def unpickle_fun(fun: Callable[P, list[int]]) -> Callable[P, Any]:
+def unpickle_fun[**P](fun: Callable[P, list[int]]) -> Callable[P, Any]:
     """Wrapper that unpickles the return value from Rust functions.
 
     The Rust bindings return pickled objects as list[int], which this
@@ -98,25 +67,32 @@ def unpickle_fun(fun: Callable[P, list[int]]) -> Callable[P, Any]:
     return wrapped_fun
 
 
-decode_bds05 = unpickle_fun(decode_bds05)  # type: ignore[arg-type]
-decode_bds10 = unpickle_fun(decode_bds10)  # type: ignore[arg-type]
-decode_bds17 = unpickle_fun(decode_bds17)  # type: ignore[arg-type]
-decode_bds18 = unpickle_fun(decode_bds18)  # type: ignore[arg-type]
-decode_bds19 = unpickle_fun(decode_bds19)  # type: ignore[arg-type]
-decode_bds20 = unpickle_fun(decode_bds20)  # type: ignore[arg-type]
-decode_bds21 = unpickle_fun(decode_bds21)  # type: ignore[arg-type]
-decode_bds30 = unpickle_fun(decode_bds30)  # type: ignore[arg-type]
-decode_bds40 = unpickle_fun(decode_bds40)  # type: ignore[arg-type]
-decode_bds44 = unpickle_fun(decode_bds44)  # type: ignore[arg-type]
-decode_bds45 = unpickle_fun(decode_bds45)  # type: ignore[arg-type]
-decode_bds50 = unpickle_fun(decode_bds50)  # type: ignore[arg-type]
-decode_bds60 = unpickle_fun(decode_bds60)  # type: ignore[arg-type]
-decode_bds65 = unpickle_fun(decode_bds65)  # type: ignore[arg-type]
+# The Rust functions return pickled messages, as lists of bytes
+DF20_21 = Callable[[str], DF20 | DF21]
+decode_bds05 = cast(
+    Callable[[str], DF17_BDS05], unpickle_fun(_rust.decode_bds05)
+)
+decode_bds10 = cast(DF20_21, unpickle_fun(_rust.decode_bds10))
+decode_bds17 = cast(DF20_21, unpickle_fun(_rust.decode_bds17))
+decode_bds18 = cast(DF20_21, unpickle_fun(_rust.decode_bds18))
+decode_bds19 = cast(DF20_21, unpickle_fun(_rust.decode_bds19))
+decode_bds20 = cast(DF20_21, unpickle_fun(_rust.decode_bds20))
+decode_bds21 = cast(DF20_21, unpickle_fun(_rust.decode_bds21))
+decode_bds30 = cast(DF20_21, unpickle_fun(_rust.decode_bds30))
+decode_bds40 = cast(DF20_21, unpickle_fun(_rust.decode_bds40))
+decode_bds44 = cast(DF20_21, unpickle_fun(_rust.decode_bds44))
+decode_bds45 = cast(DF20_21, unpickle_fun(_rust.decode_bds45))
+decode_bds50 = cast(DF20_21, unpickle_fun(_rust.decode_bds50))
+decode_bds60 = cast(DF20_21, unpickle_fun(_rust.decode_bds60))
+decode_bds65 = cast(
+    Callable[[str], DF17_BDS65], unpickle_fun(_rust.decode_bds65)
+)
 
 
 __all__ = [
     "Flarm",
     "Message",
+    "aircraft_information",
     "batched",
     "decode",
     "decode_bds05",
@@ -148,15 +124,14 @@ __all__ = [
     "is_bds62",
     "is_bds65",
     "is_df0",
+    "is_df4",
+    "is_df5",
     "is_df11",
     "is_df16",
     "is_df17",
     "is_df18",
     "is_df20",
     "is_df21",
-    "is_df4",
-    "is_df5",
-    "aircraft_information",
 ]
 
 
@@ -194,9 +169,7 @@ def decode(
 
     else:
         if timestamp is not None and isinstance(timestamp, (int, float)):
-            raise ValueError(
-                "`timestamp` parameter must be a sequence of float"
-            )
+            raise TypeError("`timestamp` parameter must be a sequence of float")
         if timestamp is not None and len(timestamp) != len(msg):
             raise ValueError("`msg` and `timestamp` must be of the same length")
 
@@ -246,15 +219,15 @@ def flarm(
 ) -> Flarm | list[Flarm]:
     if isinstance(msg, str):
         if not isinstance(timestamp, int):
-            raise ValueError(
+            raise TypeError(
                 "`timestamp` must be an integer for single-message FLARM decoding"
             )
         if not isinstance(reference_latitude, (int, float)):
-            raise ValueError(
+            raise TypeError(
                 "`reference_latitude` must be a float for single-message FLARM decoding"
             )
         if not isinstance(reference_longitude, (int, float)):
-            raise ValueError(
+            raise TypeError(
                 "`reference_longitude` must be a float for single-message FLARM decoding"
             )
         payload = decode_flarm(
@@ -266,15 +239,15 @@ def flarm(
     else:
         batches = list(batched(msg, batch))
         if isinstance(timestamp, int):
-            raise ValueError(
+            raise TypeError(
                 "`timestamp` must be a sequence for batch FLARM decoding"
             )
         if isinstance(reference_latitude, (int, float)):
-            raise ValueError(
+            raise TypeError(
                 "`reference_latitude` must be a sequence for batch FLARM decoding"
             )
         if isinstance(reference_longitude, (int, float)):
-            raise ValueError(
+            raise TypeError(
                 "`reference_longitude` must be a sequence for batch FLARM decoding"
             )
 

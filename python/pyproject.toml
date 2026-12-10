@@ -1,9 +1,9 @@
 [project]
 name = "rs1090"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 readme = "readme.md"
 license = "MIT"
-dependencies = ["typing_extensions>=4.10.0"]
+dependencies = []
 classifiers = [
   "Programming Language :: Rust",
   "Programming Language :: Python :: Implementation :: CPython",
@@ -23,7 +23,13 @@ dev = ["ipykernel>=6.29.5", "pandas>=2.2.0", "pip", "pyarrow>=22.0.0", "pytest>=
 
 [tool.ruff]
 line-length = 80
-target-version = "py310"
+target-version = "py312"
+# keep the doctest-like examples of the readme as written
+extend-exclude = ["*.md"]
+
+[tool.ruff.lint.per-file-ignores]
+# notebook-style examples display a value at the end of a cell
+"examples/*" = ["B018"]
 
 [tool.pytest.ini_options]
 addopts = "--log-level=INFO --color=yes"

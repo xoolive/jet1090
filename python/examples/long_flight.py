@@ -1,4 +1,3 @@
-# ruff: noqa: E402
 # %%
 import pandas as pd  # type: ignore
 

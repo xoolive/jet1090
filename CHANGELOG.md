@@ -62,6 +62,8 @@
   dependencies (jest 30).
 - With reqwest 0.13, rustls uses aws-lc-rs instead of ring.
 - With ssh2-config 0.10, an invalid value in `~/.ssh/config` fails parsing.
+- Python: the minimum version is now 3.12, and `typing_extensions` is no
+  longer a dependency.
 - Python: invalid argument types of `rs1090.flarm()` raise `TypeError`
   instead of `ValueError`. The stubs of the Rust functions return the pickled
   `list[int]` they actually return.
