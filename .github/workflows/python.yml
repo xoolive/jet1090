@@ -22,6 +22,7 @@ jobs:
           - "3.12"
           - "3.13"
           - "3.14"
+          - "3.15"
 
     env:
       # Skip free-threaded Python builds for PyO3 compatibility (3.13 only)
