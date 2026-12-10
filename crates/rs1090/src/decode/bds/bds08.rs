@@ -156,12 +156,16 @@ impl TryFrom<u8> for Typecode {
  * - CA=6: Unmanned aerial vehicle
  * - CA=7: Space/transatmospheric vehicle
  *
- * **Set C (TC=2)**: Surface vehicles
+ * **Set C (TC=2)**: Surface vehicles and obstacles (DO-260B Table 2-17;
+ *   ICAO Doc 9871 only defines CA=1 to 3, with CA=3 a fixed ground or
+ *   tethered obstruction)
  * - CA=0: No information
  * - CA=1: Surface emergency vehicle
- * - CA=2: (Reserved/Obstruction)
- * - CA=3: Surface service vehicle
- * - CA=4-7: Fixed ground or tethered obstruction
+ * - CA=2: Surface service vehicle
+ * - CA=3: Point obstacle (includes tethered balloons)
+ * - CA=4: Cluster obstacle
+ * - CA=5: Line obstacle
+ * - CA=6-7: Reserved
  *
  * **Set D (TC=1)**: Reserved
  *
@@ -185,8 +189,15 @@ pub enum WakeVortex {
     #[serde(rename = "Surface service vehicle")]
     /// Surface service vehicle
     ServiceVehicle,
-    /// Ground obstruction
-    Obstruction,
+    #[serde(rename = "Point obstacle")]
+    /// Point obstacle, including tethered balloons
+    PointObstacle,
+    #[serde(rename = "Cluster obstacle")]
+    /// Cluster obstacle
+    ClusterObstacle,
+    #[serde(rename = "Line obstacle")]
+    /// Line obstacle
+    LineObstacle,
 
     // Category B
     /// Glider, sailplane
@@ -233,7 +244,9 @@ impl fmt::Display for WakeVortex {
             Self::NoInformation => "No category information",
             Self::EmergencyVehicle => "Surface Emergency Vehicle",
             Self::ServiceVehicle => "Surface Service Vehicle",
-            Self::Obstruction => "Ground Obstruction",
+            Self::PointObstacle => "Point Obstacle",
+            Self::ClusterObstacle => "Cluster Obstacle",
+            Self::LineObstacle => "Line Obstacle",
             Self::Glider => "Glider, sailplane",
             Self::Lighter => "Lighter than air",
             Self::Parachutist => "Parachutist, Skydiver",
@@ -261,8 +274,11 @@ pub fn wake_vortex(tc: Typecode, ca: u8) -> Result<WakeVortex, DekuError> {
         (Typecode::D, _) => WakeVortex::Reserved,
         (_, 0) => WakeVortex::NoInformation,
         (Typecode::C, 1) => WakeVortex::EmergencyVehicle,
-        (Typecode::C, 3) => WakeVortex::ServiceVehicle,
-        (Typecode::C, _) => WakeVortex::Obstruction,
+        (Typecode::C, 2) => WakeVortex::ServiceVehicle,
+        (Typecode::C, 3) => WakeVortex::PointObstacle,
+        (Typecode::C, 4) => WakeVortex::ClusterObstacle,
+        (Typecode::C, 5) => WakeVortex::LineObstacle,
+        (Typecode::C, _) => WakeVortex::Reserved,
         (Typecode::B, 1) => WakeVortex::Glider,
         (Typecode::B, 2) => WakeVortex::Lighter,
         (Typecode::B, 3) => WakeVortex::Parachutist,
@@ -395,5 +411,26 @@ mod tests {
   Category:      No category information
 "#
         )
+    }
+
+    #[test]
+    fn test_category_set_c() {
+        // Paris CDG airside, DF18 CF=0 (non-transponder devices)
+        for (frame, callsign, category) in [
+            // TC=2, CA=2: airside service vehicle
+            (
+                "9038a080120d3060d2082022a465",
+                "CSA4",
+                "Surface service vehicle",
+            ),
+            // TC=2, CA=3
+            ("90392adb13498c79820820df7f29", "RX19", "Point obstacle"),
+        ] {
+            let bytes = hex::decode(frame).unwrap();
+            let (_, msg) = Message::from_bytes((&bytes, 0)).unwrap();
+            let json = serde_json::to_value(&msg).unwrap();
+            assert_eq!(json["callsign"], callsign);
+            assert_eq!(json["wake_vortex"], category);
+        }
     }
 }
