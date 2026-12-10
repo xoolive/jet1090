@@ -1,4 +1,3 @@
-# ruff: noqa: E402
 # %%
 import bench_pms  # type: ignore
 import pandas as pd  # type: ignore

@@ -1,11 +1,6 @@
 from __future__ import annotations
 
-from typing import Literal, TypedDict, Union, overload
-
-from typing_extensions import (
-    NotRequired,  # python <3.11
-    TypeGuard,  # python <3.10
-)
+from typing import Literal, NotRequired, TypedDict, TypeGuard, overload
 
 
 class BDS05(TypedDict):
@@ -117,16 +112,16 @@ class BDS44(TypedDict):
     wind_direction: None | float
     temperature: float
     pressure: None | int
-    turbulence: Literal[None, "Nil", "Light", "Moderate", "Severe"]
+    turbulence: Literal["Nil", "Light", "Moderate", "Severe"] | None
     humidity: None | float
 
 
 class BDS45(TypedDict):
     bds: Literal["45"]
-    turbulence: Literal[None, "Nil", "Light", "Moderate", "Severe"]
-    wind_shear: Literal[None, "Nil", "Light", "Moderate", "Severe"]
-    icing: Literal[None, "Nil", "Light", "Moderate", "Severe"]
-    wake_vortex: Literal[None, "Nil", "Light", "Moderate", "Severe"]
+    turbulence: Literal["Nil", "Light", "Moderate", "Severe"] | None
+    wind_shear: Literal["Nil", "Light", "Moderate", "Severe"] | None
+    icing: Literal["Nil", "Light", "Moderate", "Severe"] | None
+    wake_vortex: Literal["Nil", "Light", "Moderate", "Severe"] | None
     static_temperature: float
     static_pressure: int
     radio_hein: None | int
@@ -494,26 +489,21 @@ class DF21(TypedDict):
     bds60: None | BDS60
 
 
-DF17 = Union[
-    DF17_Unknown,
-    DF17_BDS05,
-    DF17_BDS06,
-    DF17_BDS08,
-    DF17_BDS09,
-    DF17_BDS61,
-    DF17_BDS62,
-    DF17_BDS65,
-]
+DF17 = (
+    DF17_Unknown
+    | DF17_BDS05
+    | DF17_BDS06
+    | DF17_BDS08
+    | DF17_BDS09
+    | DF17_BDS61
+    | DF17_BDS62
+    | DF17_BDS65
+)
 
-DF18 = Union[
-    DF18_Unknown,
-    DF18_BDS06,
-    DF18_BDS08,
-    DF18_BDS65,
-]
+DF18 = DF18_Unknown | DF18_BDS06 | DF18_BDS08 | DF18_BDS65
 
 
-Message = Union[DF0, DF4, DF5, DF11, DF16, DF17, DF18, DF20, DF21]
+Message = DF0 | DF4 | DF5 | DF11 | DF16 | DF17 | DF18 | DF20 | DF21
 
 
 def is_df0(message: Message) -> TypeGuard[DF0]:

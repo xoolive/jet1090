@@ -1,4 +1,3 @@
-# ruff: noqa: E402
 # %%
 import pandas as pd  # type: ignore
 
@@ -71,9 +70,9 @@ from cartes.crs import Lambert93, PlateCarree  # type: ignore
 from cartes.osm import Overpass  # type: ignore
 
 # Get the airport layout
-airport = Overpass.request(area=dict(icao="LFMY"), aeroway=True)
+airport = Overpass.request(area={"icao": "LFMY"}, aeroway=True)
 
-fig, ax = plt.subplots(subplot_kw=dict(projection=Lambert93()))
+fig, ax = plt.subplots(subplot_kw={"projection": Lambert93()})
 airport.plot(
     ax,
     by="aeroway",
