@@ -12,6 +12,15 @@
   rounding: between positions 0.5 s apart, the apparent speed varies by
   about ±25%.
 
+### Emitter category
+
+- Fix the surface category set (TC=2) of aircraft identification messages
+  (BDS 0,8), shifted by one: CA=2 is a surface service vehicle and CA=3 a
+  point obstacle (DO-260B Table 2-17), not the reverse. CA=4 and CA=5 are now
+  decoded as cluster and line obstacles, CA=6 and CA=7 as reserved.
+- The `"Obstruction"` value of `wake_vortex` is replaced by
+  `"Point obstacle"`, `"Cluster obstacle"` and `"Line obstacle"`.
+
 ### Vertical rate source
 
 - Fix the vertical rate source of airborne velocity messages (BDS 0,9), which
