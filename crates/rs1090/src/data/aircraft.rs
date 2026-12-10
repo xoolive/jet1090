@@ -51,7 +51,7 @@ pub async fn update_db() -> Result<()> {
     // Unzip the sqb file
     let cache_dir = cache_path.parent().unwrap();
     let mut sqlite_path = cache_dir.to_path_buf();
-    sqlite_path.push(sqlite_in_archive.mangled_name());
+    sqlite_path.push(sqlite_in_archive.mangled_name()?);
     let mut sqlite_file = File::create(&sqlite_path)?;
     copy(&mut sqlite_in_archive, &mut sqlite_file)?;
     Ok(())
@@ -88,7 +88,7 @@ pub async fn aircraft() -> BTreeMap<String, Aircraft> {
     // Unzip the sqb file
     let cache_dir = cache_path.parent().unwrap();
     let mut sqlite_path = cache_dir.to_path_buf();
-    sqlite_path.push(sqlite_in_archive.mangled_name());
+    sqlite_path.push(sqlite_in_archive.mangled_name().unwrap());
     let mut sqlite_file = File::create(&sqlite_path).unwrap();
     copy(&mut sqlite_in_archive, &mut sqlite_file).unwrap();
 

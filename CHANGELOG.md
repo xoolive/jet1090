@@ -54,6 +54,15 @@
   feeders, seconds late) no longer break DF17 even/odd pairs nor get rejected
   by the speed check.
 
+### Dependencies
+
+- Bump deku to 0.21, desperado to 0.6, dirs to 7, rusqlite to 0.43, zip to 9,
+  zstd to 0.14 and approx to 0.7, and update `Cargo.lock`, `python/uv.lock`
+  and the WebAssembly test dependencies (jest 30).
+- reqwest stays at 0.12 (0.13 replaces ring with aws-lc-rs for rustls),
+  ssh2-config at 0.9 (0.10 rejects any invalid value in `~/.ssh/config`),
+  ruff and ty at their current versions (newer releases add lint rules).
+
 ## [0.8.1] - 2026-11-10
 
 ### Release scope
