@@ -1,5 +1,5 @@
 use rayon::prelude::*;
-use rs1090::decode::cpr::{decode_positions, Position};
+use rs1090::decode::cpr::{decode_offline, Position};
 use rs1090::prelude::*;
 
 use std::env;
@@ -80,7 +80,7 @@ fn main() -> io::Result<()> {
 
     // println!("{} messages processed", res.len());
 
-    decode_positions(&mut res, Some(reference), &None);
+    decode_offline(&mut res, Some(reference), &None, true);
 
     println!("{}", serde_json::to_string(&res).unwrap());
     Ok(())

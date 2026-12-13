@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Python Comm-B decoding
+
+- Apply the contextual Comm-B checks used by `decode1090` by default in
+  `rs1090.decode()` for timestamped sequences. Pass `sanitize_commb=False`
+  for the previous behavior. Untimed decoding is unchanged.
+- In Rust, replace `decode_positions` with `decode_offline`, which takes a
+  `sanitize_commb` flag in addition to the CPR settings.
+
 ### Position speed check
 
 - Accept airborne positions faster than 1200 km/h when the aircraft's own

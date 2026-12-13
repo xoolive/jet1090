@@ -48,3 +48,35 @@ def test_bds60() -> None:
     assert bds60["Mach"] == 0.42
     assert bds60["vrate_barometric"] == -1920
     assert bds60["vrate_inertial"] == -1920
+
+
+def test_sanitize_commb_uses_cpr_state_across_batches() -> None:
+    frames = [
+        "8d40621d58c382d690c8ac2863a7",  # aircraft position, CPR even
+        "8d40621d58c386435cc412692ad6",  # aircraft position, CPR odd
+        "a000183858c382d690c8acff1bc5",  # matching Comm-B BDS 0,5
+        "a000183858c3821690c8ac01a615",  # same altitude, CPR far away
+    ]
+    timestamps = [1_700_000_000.0 + offset for offset in range(len(frames))]
+    filtered = rs1090.decode(frames, timestamps, batch=1)
+    unfiltered = rs1090.decode(
+        frames, timestamps, batch=1, sanitize_commb=False
+    )
+
+    assert len(filtered) == len(unfiltered) == 4
+    assert filtered[:2] == unfiltered[:2]
+    near, far = filtered[2:]
+    assert rs1090.is_df20(near)
+    assert rs1090.is_df20(far)
+    assert "bds05" in unfiltered[3]
+    assert "bds05" in near
+    assert "bds05" not in far
+
+
+def test_sanitize_commb_does_not_change_untimed_decoding() -> None:
+    frame = "a0001838ca380031440000f24177"
+    single = rs1090.decode(frame)
+    (batched,) = rs1090.decode([frame])
+    assert batched == single
+    assert rs1090.is_df20(batched)
+    assert batched["bds21"] is not None

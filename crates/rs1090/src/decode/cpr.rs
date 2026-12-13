@@ -15,6 +15,7 @@ use super::adsb::ME;
 use super::bds::bds05::AirbornePosition;
 use super::bds::bds06::SurfacePosition;
 use super::bds::bds09::AirborneVelocitySubType;
+use super::commb::MessageProcessor;
 use super::{ControlField, TimedMessage, DF, ICAO};
 use crate::data::airports::one_airport;
 use deku::prelude::*;
@@ -1068,44 +1069,48 @@ fn decode_position_state(
     }
 }
 
-/**
- * This function is only used  for the decoding of offline messages.
- */
-pub fn decode_positions(
-    res: &mut [TimedMessage],
-    reference: Option<Position>,
+/// Resolve CPR positions in a timestamp-ordered offline sequence. When
+/// `sanitize_commb` is true, also apply the contextual Comm-B checks used
+/// by `decode1090`. Aircraft state is shared across the sequence, but not
+/// across calls.
+pub fn decode_offline(
+    messages: &mut [TimedMessage],
+    mut reference: Option<Position>,
     update_reference: &UpdateIf,
+    sanitize_commb: bool,
 ) {
     let mut aircraft: BTreeMap<ICAO, AircraftState> = BTreeMap::new();
-    let mut reference = reference;
-
-    let _: Vec<()> = res
-        .iter_mut()
-        .map(|msg| {
-            if let Some(message) = &mut msg.message {
-                match &mut message.df {
-                    DF::ExtendedSquitterADSB(adsb) => decode_position(
-                        &mut adsb.message,
-                        msg.timestamp,
-                        &adsb.icao24,
-                        &mut aircraft,
-                        &mut reference,
-                        update_reference,
-                    ),
-                    DF::ExtendedSquitterTisB { cf, .. } => {
-                        decode_control_field_position(
-                            cf,
-                            msg.timestamp,
-                            &mut aircraft,
-                            &mut reference,
-                            update_reference,
-                        )
-                    }
-                    _ => {}
-                }
+    for msg in messages {
+        let Some(message) = &mut msg.message else {
+            continue;
+        };
+        match &mut message.df {
+            DF::ExtendedSquitterADSB(adsb) => decode_position(
+                &mut adsb.message,
+                msg.timestamp,
+                &adsb.icao24,
+                &mut aircraft,
+                &mut reference,
+                update_reference,
+            ),
+            DF::ExtendedSquitterTisB { cf, .. } => {
+                decode_control_field_position(
+                    cf,
+                    msg.timestamp,
+                    &mut aircraft,
+                    &mut reference,
+                    update_reference,
+                );
             }
-        })
-        .collect();
+            _ => {}
+        }
+        if sanitize_commb {
+            MessageProcessor::new(message, &mut aircraft)
+                .sanitize_commb()
+                .record_observed_bds()
+                .finish();
+        }
+    }
 }
 
 #[cfg(test)]
