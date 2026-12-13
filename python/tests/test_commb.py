@@ -1,4 +1,4 @@
-from pytest import approx
+from pytest import approx, raises
 
 import rs1090
 
@@ -48,3 +48,41 @@ def test_bds60() -> None:
     assert bds60["Mach"] == 0.42
     assert bds60["vrate_barometric"] == -1920
     assert bds60["vrate_inertial"] == -1920
+
+
+def test_sanitize_commb_preserves_default_and_valid_bds40() -> None:
+    frames = ["a0001838ca380031440000f24177"]
+    timestamps = [1_700_000_000.0]
+    (default,) = rs1090.decode(frames, timestamps)
+    (filtered,) = rs1090.decode(frames, timestamps, sanitize_commb=True)
+    assert rs1090.is_df20(default)
+    assert rs1090.is_df20(filtered)
+    assert default["bds21"] is not None
+    assert "bds21" not in filtered
+    assert filtered["bds40"] == default["bds40"]
+
+
+def test_sanitize_commb_uses_cpr_state_across_batches() -> None:
+    frames = [
+        "8d40621d58c382d690c8ac2863a7",  # aircraft position, CPR even
+        "8d40621d58c386435cc412692ad6",  # aircraft position, CPR odd
+        "a000183858c382d690c8acff1bc5",  # matching Comm-B BDS 0,5
+        "a000183858c3821690c8ac01a615",  # same altitude, CPR far away
+    ]
+    timestamps = [1_700_000_000.0 + offset for offset in range(len(frames))]
+    default = rs1090.decode(frames, timestamps, batch=1)
+    filtered = rs1090.decode(frames, timestamps, batch=1, sanitize_commb=True)
+
+    assert len(filtered) == len(default) == 4
+    assert filtered[:2] == default[:2]
+    near, far = filtered[2:]
+    assert rs1090.is_df20(near)
+    assert rs1090.is_df20(far)
+    assert "bds05" in default[3]
+    assert "bds05" in near
+    assert "bds05" not in far
+
+
+def test_sanitize_commb_requires_timestamps() -> None:
+    with raises(ValueError, match="requires a timestamped sequence"):
+        rs1090.decode(["a0001838ca380031440000f24177"], sanitize_commb=True)

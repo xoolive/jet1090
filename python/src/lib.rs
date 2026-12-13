@@ -23,7 +23,7 @@ use rs1090::decode::bds::bds60::HeadingAndSpeedReport;
 use rs1090::decode::bds::bds65::AircraftOperationStatus;
 use rs1090::decode::cpr::{
     airborne_position_with_reference, decode_positions,
-    surface_position_with_reference, Position,
+    decode_positions_and_commb, surface_position_with_reference, Position,
 };
 use rs1090::decode::flarm::Flarm;
 use rs1090::prelude::*;
@@ -312,11 +312,12 @@ fn decode_1090_vec(msgs_set: Vec<Vec<String>>) -> PyResult<Vec<u8>> {
 }
 
 #[pyfunction]
-#[pyo3(signature = (msgs_set, ts_set, reference=None))]
+#[pyo3(signature = (msgs_set, ts_set, reference=None, *, sanitize_commb=false))]
 fn decode_1090t_vec(
     msgs_set: Vec<Vec<String>>,
     ts_set: Vec<Vec<f64>>,
     reference: Option<[f64; 2]>,
+    sanitize_commb: bool,
 ) -> PyResult<Vec<u8>> {
     let mut res: Vec<TimedMessage> = msgs_set
         .par_iter()
@@ -347,7 +348,11 @@ fn decode_1090t_vec(
         latitude,
         longitude,
     });
-    decode_positions(&mut res, position, &None);
+    if sanitize_commb {
+        decode_positions_and_commb(&mut res, position, &None);
+    } else {
+        decode_positions(&mut res, position, &None);
+    }
 
     let pkl = serde_pickle::to_vec(&res, Default::default()).unwrap();
     Ok(pkl)

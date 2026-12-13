@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Python Comm-B decoding
+
+- Add an opt-in `sanitize_commb=True` option to `rs1090.decode()` for
+  timestamped sequences. It applies the contextual Comm-B checks used by
+  `decode1090` across the whole sequence. The default still returns all
+  decoded candidates.
+
 ### Position speed check
 
 - Accept airborne positions faster than 1200 km/h when the aircraft's own
