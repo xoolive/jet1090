@@ -22,8 +22,8 @@ use rs1090::decode::bds::bds50::TrackAndTurnReport;
 use rs1090::decode::bds::bds60::HeadingAndSpeedReport;
 use rs1090::decode::bds::bds65::AircraftOperationStatus;
 use rs1090::decode::cpr::{
-    airborne_position_with_reference, decode_positions,
-    decode_positions_and_commb, surface_position_with_reference, Position,
+    airborne_position_with_reference, decode_offline,
+    surface_position_with_reference, Position,
 };
 use rs1090::decode::flarm::Flarm;
 use rs1090::prelude::*;
@@ -348,11 +348,7 @@ fn decode_1090t_vec(
         latitude,
         longitude,
     });
-    if sanitize_commb {
-        decode_positions_and_commb(&mut res, position, &None);
-    } else {
-        decode_positions(&mut res, position, &None);
-    }
+    decode_offline(&mut res, position, &None, sanitize_commb);
 
     let pkl = serde_pickle::to_vec(&res, Default::default()).unwrap();
     Ok(pkl)
