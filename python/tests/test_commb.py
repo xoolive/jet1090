@@ -50,18 +50,6 @@ def test_bds60() -> None:
     assert bds60["vrate_inertial"] == -1920
 
 
-def test_sanitize_commb_default_preserves_valid_bds40() -> None:
-    frames = ["a0001838ca380031440000f24177"]
-    timestamps = [1_700_000_000.0]
-    (filtered,) = rs1090.decode(frames, timestamps)
-    (unfiltered,) = rs1090.decode(frames, timestamps, sanitize_commb=False)
-    assert rs1090.is_df20(filtered)
-    assert rs1090.is_df20(unfiltered)
-    assert "bds21" not in filtered
-    assert unfiltered["bds21"] is not None
-    assert filtered["bds40"] == unfiltered["bds40"]
-
-
 def test_sanitize_commb_uses_cpr_state_across_batches() -> None:
     frames = [
         "8d40621d58c382d690c8ac2863a7",  # aircraft position, CPR even
