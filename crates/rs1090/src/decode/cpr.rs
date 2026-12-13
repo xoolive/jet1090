@@ -1069,17 +1069,6 @@ fn decode_position_state(
     }
 }
 
-/// Resolve CPR positions without filtering Comm-B candidates.
-///
-/// Kept for compatibility. New callers can use [`decode_offline`].
-pub fn decode_positions(
-    messages: &mut [TimedMessage],
-    reference: Option<Position>,
-    update_reference: &UpdateIf,
-) {
-    decode_offline(messages, reference, update_reference, false);
-}
-
 /// Resolve CPR positions in a timestamp-ordered offline sequence. When
 /// `sanitize_commb` is true, also apply the contextual Comm-B checks used
 /// by `decode1090`. Aircraft state is shared across the sequence, but not

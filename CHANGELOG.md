@@ -4,10 +4,11 @@
 
 ### Python Comm-B decoding
 
-- Add an opt-in `sanitize_commb=True` option to `rs1090.decode()` for
-  timestamped sequences. It applies the contextual Comm-B checks used by
-  `decode1090` across the whole sequence. The default still returns all
-  decoded candidates.
+- Apply the contextual Comm-B checks used by `decode1090` by default in
+  `rs1090.decode()` for timestamped sequences. Pass `sanitize_commb=False`
+  for the previous behavior. Untimed decoding is unchanged.
+- In Rust, replace `decode_positions` with `decode_offline`, which takes a
+  `sanitize_commb` flag in addition to the CPR settings.
 
 ### Position speed check
 

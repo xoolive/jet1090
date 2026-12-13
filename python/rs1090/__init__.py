@@ -151,7 +151,7 @@ def decode(
     *,
     reference: None | tuple[float, float] = None,
     batch: int = 1000,
-    sanitize_commb: bool = False,
+    sanitize_commb: bool = True,
 ) -> list[Message]: ...
 
 
@@ -161,17 +161,15 @@ def decode(
     *,
     reference: None | tuple[float, float] = None,
     batch: int = 1000,
-    sanitize_commb: bool = False,
+    sanitize_commb: bool = True,
 ) -> Message | list[Message]:
     """Decode Mode S messages, resolving CPR for timestamped sequences.
 
-    Set ``sanitize_commb=True`` on a timestamp-ordered sequence to apply
-    the contextual Comm-B checks used by decode1090. Aircraft state is
-    shared across internal batches within this call. By default, all
-    decoded Comm-B candidates are returned as before.
+    On timestamp-ordered sequences, apply the contextual Comm-B checks
+    used by decode1090, sharing aircraft state across internal batches.
+    Pass ``sanitize_commb=False`` to keep unfiltered candidates. This
+    option has no effect on a single message or a sequence without timestamps.
     """
-    if sanitize_commb and (isinstance(msg, str) or timestamp is None):
-        raise ValueError("Comm-B sanitization requires a timestamped sequence")
     if isinstance(msg, str):
         if reference is not None:
             payload = decode_1090_with_reference(msg, reference)

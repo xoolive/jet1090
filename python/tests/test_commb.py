@@ -1,4 +1,4 @@
-from pytest import approx, raises
+from pytest import approx
 
 import rs1090
 
@@ -50,16 +50,16 @@ def test_bds60() -> None:
     assert bds60["vrate_inertial"] == -1920
 
 
-def test_sanitize_commb_preserves_default_and_valid_bds40() -> None:
+def test_sanitize_commb_default_preserves_valid_bds40() -> None:
     frames = ["a0001838ca380031440000f24177"]
     timestamps = [1_700_000_000.0]
-    (default,) = rs1090.decode(frames, timestamps)
-    (filtered,) = rs1090.decode(frames, timestamps, sanitize_commb=True)
-    assert rs1090.is_df20(default)
+    (filtered,) = rs1090.decode(frames, timestamps)
+    (unfiltered,) = rs1090.decode(frames, timestamps, sanitize_commb=False)
     assert rs1090.is_df20(filtered)
-    assert default["bds21"] is not None
+    assert rs1090.is_df20(unfiltered)
     assert "bds21" not in filtered
-    assert filtered["bds40"] == default["bds40"]
+    assert unfiltered["bds21"] is not None
+    assert filtered["bds40"] == unfiltered["bds40"]
 
 
 def test_sanitize_commb_uses_cpr_state_across_batches() -> None:
@@ -70,19 +70,25 @@ def test_sanitize_commb_uses_cpr_state_across_batches() -> None:
         "a000183858c3821690c8ac01a615",  # same altitude, CPR far away
     ]
     timestamps = [1_700_000_000.0 + offset for offset in range(len(frames))]
-    default = rs1090.decode(frames, timestamps, batch=1)
-    filtered = rs1090.decode(frames, timestamps, batch=1, sanitize_commb=True)
+    filtered = rs1090.decode(frames, timestamps, batch=1)
+    unfiltered = rs1090.decode(
+        frames, timestamps, batch=1, sanitize_commb=False
+    )
 
-    assert len(filtered) == len(default) == 4
-    assert filtered[:2] == default[:2]
+    assert len(filtered) == len(unfiltered) == 4
+    assert filtered[:2] == unfiltered[:2]
     near, far = filtered[2:]
     assert rs1090.is_df20(near)
     assert rs1090.is_df20(far)
-    assert "bds05" in default[3]
+    assert "bds05" in unfiltered[3]
     assert "bds05" in near
     assert "bds05" not in far
 
 
-def test_sanitize_commb_requires_timestamps() -> None:
-    with raises(ValueError, match="requires a timestamped sequence"):
-        rs1090.decode(["a0001838ca380031440000f24177"], sanitize_commb=True)
+def test_sanitize_commb_does_not_change_untimed_decoding() -> None:
+    frame = "a0001838ca380031440000f24177"
+    single = rs1090.decode(frame)
+    (batched,) = rs1090.decode([frame])
+    assert batched == single
+    assert rs1090.is_df20(batched)
+    assert batched["bds21"] is not None

@@ -312,7 +312,7 @@ fn decode_1090_vec(msgs_set: Vec<Vec<String>>) -> PyResult<Vec<u8>> {
 }
 
 #[pyfunction]
-#[pyo3(signature = (msgs_set, ts_set, reference=None, *, sanitize_commb=false))]
+#[pyo3(signature = (msgs_set, ts_set, reference=None, *, sanitize_commb=true))]
 fn decode_1090t_vec(
     msgs_set: Vec<Vec<String>>,
     ts_set: Vec<Vec<f64>>,

@@ -13,7 +13,7 @@ def decode_1090t_vec(
     ts: Sequence[Sequence[float]],
     reference: None | tuple[float, float] = None,
     *,
-    sanitize_commb: bool = False,
+    sanitize_commb: bool = True,
 ) -> list[int]: ...
 def decode_flarm(
     msg: str, timestamp: int, reflat: float, reflon: float

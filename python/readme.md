@@ -37,14 +37,14 @@ For batches of messages:
 ...
 ```
 
-For timestamp-ordered Mode S sequences, set `sanitize_commb=True` to apply
-the contextual Comm-B checks used by `decode1090`. These use information
-from earlier messages from the same aircraft (e.g. the last CPR position)
-and carry it across internal batches within one call. The default still
-returns the decoded candidates without this extra filtering.
+For timestamp-ordered Mode S sequences, `decode` applies the contextual
+Comm-B checks used by `decode1090` by default. These use information from
+earlier messages from the same aircraft (e.g. the last CPR position) and
+carry it across internal batches within one call. To keep unfiltered
+candidates, pass `sanitize_commb=False`. Untimed decoding is unchanged.
 
 ```python
->>> rs1090.decode(msg_list, ts_list, sanitize_commb=True)
+>>> rs1090.decode(msg_list, ts_list, sanitize_commb=False)
 ```
 
 For FLARM messages (also as batches):

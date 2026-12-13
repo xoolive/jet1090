@@ -80,7 +80,7 @@ fn main() -> io::Result<()> {
 
     // println!("{} messages processed", res.len());
 
-    decode_offline(&mut res, Some(reference), &None, false);
+    decode_offline(&mut res, Some(reference), &None, true);
 
     println!("{}", serde_json::to_string(&res).unwrap());
     Ok(())
