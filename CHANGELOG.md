@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### ADS-B airborne velocity (BDS 0,9)
+
+- Report a GNSS/barometric altitude difference of 0 ft when encoded, rather
+  than treating it as unavailable.
+- Omit ground speed and track when either horizontal component is unavailable,
+  and use the 4 kt resolution for subtype 2
+  ([#574](https://github.com/xoolive/jet1090/issues/574)).
+- In Rust, the two ground velocity components, `groundspeed`, and `track` in
+  `GroundSpeedDecoding` are now `Option<f64>`.
+
 ### Python Comm-B decoding
 
 - Apply the contextual Comm-B checks used by `decode1090` by default in
