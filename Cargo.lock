@@ -1280,7 +1280,7 @@ checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 
 [[package]]
 name = "decode1090"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "clap",
  "deku",
@@ -2503,7 +2503,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "jet1090"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "axum",
  "chrono",
@@ -4262,7 +4262,7 @@ dependencies = [
 
 [[package]]
 name = "rs1090"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "ansi_term",
  "approx 0.7.0",
@@ -4307,7 +4307,7 @@ dependencies = [
 
 [[package]]
 name = "rs1090-python"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "hex",
  "pyo3",
@@ -4318,7 +4318,7 @@ dependencies = [
 
 [[package]]
 name = "rs1090-wasm"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "console_error_panic_hook",
  "getrandom 0.2.17",

@@ -1,6 +1,15 @@
 # Changelog
 
-## [Unreleased]
+## [0.9.0] - 2026-12-14
+
+### Upgrade notes
+
+- BDS 0,8 JSON now emits `category` instead of `wake_vortex`. Existing JSON
+  with `wake_vortex` can still be read.
+- Python now requires 3.12 or newer. To retain the previous Comm-B decoding
+  behavior for timestamped sequences, pass `sanitize_commb=False`.
+- Rust callers should migrate from `decode_positions` to `decode_offline`
+  and handle missing BDS 0,9 ground velocity fields as `None`.
 
 ### ADS-B airborne velocity (BDS 0,9)
 
