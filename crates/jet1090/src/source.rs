@@ -204,7 +204,14 @@ async fn supervise_sdr(
 
         let mut source = source;
         let outcome = tokio::select! {
-            result = iqread::receiver(tx.clone(), &mut source, serial, rate, name.clone()) => Some(result),
+            result = iqread::receiver_with_stats(
+                tx.clone(),
+                &mut source,
+                serial,
+                rate,
+                name.clone(),
+                |stats| health::set_demod_stats(&health, serial, stats),
+            ) => Some(result),
             _ = shutdown_rx.recv() => None,
         };
         if let Err(error) = source.stop().await {
@@ -1109,13 +1116,21 @@ impl Source {
                             &source_label,
                             SourceStatus::Healthy,
                         );
-                        iqread::try_file_receiver(
+                        let stats_health = health.clone();
+                        iqread::try_file_receiver_with_stats(
                             tx,
                             source,
                             serial,
                             parameters.sample_rate,
                             base_timestamp,
                             name,
+                            move |stats| {
+                                health::set_demod_stats(
+                                    &stats_health,
+                                    serial,
+                                    stats,
+                                )
+                            },
                         )
                         .await
                         .map_err(|e| format!("IQ file read failed: {e}"))

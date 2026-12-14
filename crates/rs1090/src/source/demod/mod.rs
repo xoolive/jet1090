@@ -5,6 +5,7 @@ use tracing::error;
 
 pub mod demod2400;
 pub mod demod6000;
+pub mod stats;
 
 #[cfg(test)]
 mod stream_tests;

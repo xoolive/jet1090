@@ -167,6 +167,30 @@ The following endpoint are provided:
 
     You can also completely deactivate the storing of messages with the `--history-expire 0` option.
 
+## Receiver statistics
+
+For SDR and IQ file sources, each sensor returned by `/sensors` has a `demod`
+field, updated for every second of signal (counted in samples, so that file
+replays give the same figures as live receivers). Levels are in dBFS, on the
+same scale as the `rssi` of messages.
+
+| Field                                      | Meaning                                                                                  |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| `timestamp`, `duration`                    | end and duration of the window, in seconds                                               |
+| `noise_floor`                              | median sample power (dBFS)                                                               |
+| `clipped`                                  | fraction of samples with I or Q above 98% of full scale                                  |
+| `signal`                                   | `p10`, `p50`, `p90` and `max` level of accepted messages (dBFS)                          |
+| `snr`                                      | median message level above the noise floor (dB)                                          |
+| `strong_signals`                           | messages above -3 dBFS: if many, the gain is probably too high                           |
+| `preambles_detected`, `preambles_retained` | preambles found, then kept after the signal-to-noise and pulse checks                    |
+| `messages`, `message_rate`                 | messages passing CRC and address validation, in total and per second                     |
+| `cpu_load`                                 | demodulation time over signal duration: above 1, the receiver cannot keep up             |
+| `sample_deficit`                           | live receivers only: samples missing since the start, estimated against the system clock |
+
+Messages from these sources also have a `snr` field in their metadata: the
+signal level (`rssi`) above the noise floor of the last second, in dB. It is
+absent during the first second of signal.
+
 ## Live stream
 
 The `/stream` endpoint pushes every decoded message as it arrives, in the same JSON format as the `.jsonl` output and the Redis feed. It uses server-sent events, so any browser can consume it without extra libraries:
@@ -189,6 +213,14 @@ A client that reads too slowly is moved to the live edge of the feed and misses 
 If the `--redis-url` is set, all messages are sent to the Redis pub/sub instance.
 
 The default topic is `jet1090` but it can be overridden with the `--redis-topic` option.
+
+Receiver statistics of SDR and IQ file sources (see above) are published once
+per second and per sensor on a second topic, the message topic followed by
+`:sensors` (`jet1090:sensors` by default):
+
+```json
+{"serial": 8329717093191567226, "name": null, "demod": {"noise_floor": -45.15, "snr": 19.9, "messages": 100, ...}}
+```
 
 The main loop pipelines up to 16 messages or 64 KiB of combined JSON payloads,
 with a 5 ms collection deadline from the first message. There is no separate

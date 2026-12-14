@@ -500,6 +500,7 @@ fn process_radarcape(
         gnss_timestamp,
         nanoseconds: Some(ts_u64),
         rssi,
+        snr: None,
         serial,
         name,
     };

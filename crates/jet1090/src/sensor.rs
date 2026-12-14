@@ -1,4 +1,5 @@
 use rs1090::prelude::*;
+use rs1090::source::demod::stats::DemodStats;
 
 #[cfg(feature = "sero")]
 use rs1090::source::sero;
@@ -26,6 +27,18 @@ pub struct Sensor {
     /// System timestamp in seconds of the last message from the sensor,
     /// computed on `/sensors` requests
     pub last_timestamp: u64,
+    /// Latest receiver statistics (IQ sources only), filled on `/sensors`
+    /// requests
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub demod: Option<DemodStats>,
+}
+
+/// Receiver statistics of one sensor, as published on Redis
+#[derive(Debug, Serialize)]
+pub struct SensorStats<'a> {
+    pub serial: u64,
+    pub name: Option<&'a str>,
+    pub demod: &'a DemodStats,
 }
 
 /**
@@ -40,6 +53,7 @@ pub async fn sensors(value: &Source) -> Result<Vec<Sensor>, String> {
             altitude: value.altitude,
             aircraft_count: 0,
             last_timestamp: 0,
+            demod: None,
         }])
     };
 
@@ -86,6 +100,7 @@ pub async fn sensors(value: &Source) -> Result<Vec<Sensor>, String> {
                             name: Some(elt.alias.to_string()),
                             aircraft_count: 0,
                             last_timestamp: 0,
+                            demod: None,
                         })
                     })
                     .collect())

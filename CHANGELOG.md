@@ -10,6 +10,39 @@
 - In Rust, replace `decode_positions` with `decode_offline`, which takes a
   `sanitize_commb` flag in addition to the CPR settings.
 
+### Signal level (`rssi`) of SDR sources
+
+- At 6 MS/s, compute the signal level from the raw sample power instead of
+  the filtered energy (3-sample window, DC removal), which read about 2.8 dB
+  too low. Both demodulators now report the mean power over the message bits,
+  in dBFS: on the same capture, resampled to 2.4 MS/s, levels agree within
+  0.35 dB (the remaining difference is the noise in the wider band).
+- At 2.4 MS/s, average the power over the whole message as readsb does
+  (2.4 samples per bit), instead of over its first 33 samples only: levels
+  change by 0.2 dB on average.
+
+### Receiver statistics
+
+- SDR and IQ file sources report receiver statistics for every second of
+  signal, in a new `demod` field of `/sensors`: noise floor (median sample
+  power), clipped samples, signal level percentiles and median SNR of accepted
+  messages, strong signals (above -3 dBFS), demodulator funnel (preambles
+  detected, preambles retained after the signal-to-noise and pulse checks,
+  messages accepted), message rate, demodulation CPU load and, for live
+  receivers, an estimate of missing samples.
+- Windows are counted in samples, not in wall-clock time, so that IQ file
+  replays report the same figures as live receivers.
+- Messages from SDR and IQ file sources have a new `snr` field in their
+  metadata: the signal level above the noise floor of the last second, in
+  dB. It is absent during the first second of signal.
+- With a Redis output, statistics are also published once per second and per
+  sensor on a second topic, the message topic followed by `:sensors`
+  (`jet1090:sensors` by default), as `{"serial", "name", "demod"}` objects.
+- In Rust, `iqread::receiver_with_stats()` and
+  `iqread::try_file_receiver_with_stats()` take a callback receiving each
+  `DemodStats`; `demodulate2400_counted()` and `demodulate6000_counted()`
+  count preambles into `DemodCounters`.
+
 ### Position speed check
 
 - Accept airborne positions faster than 1200 km/h when the aircraft's own

@@ -1,10 +1,15 @@
+use std::time::Instant;
+
 use desperado::IqAsyncSource;
 use tokio::sync::mpsc;
 
 use crate::decode::time::now_in_ns;
 use crate::prelude::*;
-use crate::source::demod::demod2400::demodulate2400;
-use crate::source::demod::demod6000::demodulate6000;
+use crate::source::demod::demod2400::{self, demodulate2400_counted};
+use crate::source::demod::demod6000::{self, demodulate6000_counted};
+use crate::source::demod::stats::{
+    DemodCounters, DemodStats, DemodStatsTracker,
+};
 use crate::source::demod::{convert_f32_to_i16_iq, magnitude_u16};
 
 pub async fn receiver(
@@ -14,22 +19,45 @@ pub async fn receiver(
     rate: f64,
     name: Option<String>,
 ) -> Result<(), desperado::Error> {
+    receiver_with_stats(tx, source, serial, rate, name, |_| {}).await
+}
+
+/// Same as [`receiver`], also calling `on_stats` with receiver statistics
+/// for every second of signal.
+pub async fn receiver_with_stats<F>(
+    tx: mpsc::Sender<TimedMessage>,
+    source: &mut IqAsyncSource,
+    serial: u64,
+    rate: f64,
+    name: Option<String>,
+    mut on_stats: F,
+) -> Result<(), desperado::Error>
+where
+    F: FnMut(DemodStats) + Send,
+{
+    let mut counters = DemodCounters::new(match rate {
+        2.4e6 => demod2400::PREAMBLE_SPACING,
+        _ => demod6000::PREAMBLE_SPACING,
+    });
+    let mut tracker = DemodStatsTracker::new(rate);
+    let mut sample_offset = 0_u64;
     while let Some(buf) = source.next().await {
         let buf = buf?;
         // Timestamp buffer arrival to calculate per-message reception times.
         // Ideally timestamping should occur at hardware read (in desperado), but this
         // approach adds only ~20-100μs delay vs 54ms error from timestamping after demod.
+        let arrival = Instant::now();
         let buffer_arrival_ns = now_in_ns();
         let buffer_arrival_time = buffer_arrival_ns as f64 * 1e-9;
 
         let resulting_data = match rate {
             2.4e6 => {
                 let mag_u16 = magnitude_u16(&buf);
-                demodulate2400(&mag_u16)
+                demodulate2400_counted(&mag_u16, sample_offset, &mut counters)
             }
             6.0e6 => {
                 let iq_i16 = convert_f32_to_i16_iq(&buf);
-                demodulate6000(&iq_i16)
+                demodulate6000_counted(&iq_i16, sample_offset, &mut counters)
             }
             _ => {
                 return Err(desperado::Error::other(format!(
@@ -37,6 +65,19 @@ pub async fn receiver(
                 )));
             }
         };
+        sample_offset += buf.len() as u64;
+        if let Some(stats) = tracker.record(
+            &buf,
+            counters.take(),
+            resulting_data
+                .iter()
+                .map(|data| level_dbfs(data.signal_level)),
+            arrival.elapsed(),
+            buffer_arrival_time,
+            Some(arrival),
+        ) {
+            on_stats(stats);
+        }
 
         for data in resulting_data {
             // Calculate when this message was received based on its sample position.
@@ -49,7 +90,8 @@ pub async fn receiver(
                 system_timestamp,
                 gnss_timestamp: None,
                 nanoseconds: None,
-                rssi: Some(10. * data.signal_level.log10() as f32),
+                rssi: Some(level_dbfs(data.signal_level)),
+                snr: tracker.snr(level_dbfs(data.signal_level)),
                 serial,
                 name: name.clone(),
             };
@@ -128,6 +170,18 @@ impl ReplayDemodulator {
             Self::At6000(demodulator) => demodulator.finish(),
         }
     }
+
+    fn take_counters(&mut self) -> (u64, u64) {
+        match self {
+            Self::At2400(demodulator) => demodulator.counters.take(),
+            Self::At6000(demodulator) => demodulator.counters.take(),
+        }
+    }
+}
+
+/// Signal level of a demodulated message, in dBFS
+fn level_dbfs(signal_level: f64) -> f32 {
+    10. * signal_level.log10() as f32
 }
 
 /// Replay a finite IQ input, returning parameter/read errors to the caller.
@@ -136,18 +190,48 @@ impl ReplayDemodulator {
 /// Unlike [`file_receiver`], this does not log and discard read errors.
 pub async fn try_file_receiver(
     tx: mpsc::Sender<TimedMessage>,
-    mut source: IqAsyncSource,
+    source: IqAsyncSource,
     serial: u64,
     rate: f64,
     base_timestamp: f64,
     name: Option<String>,
 ) -> Result<(), desperado::Error> {
+    try_file_receiver_with_stats(
+        tx,
+        source,
+        serial,
+        rate,
+        base_timestamp,
+        name,
+        |_| {},
+    )
+    .await
+}
+
+/// Same as [`try_file_receiver`], also calling `on_stats` with receiver
+/// statistics for every second of signal in the file. Statistics are
+/// timestamped on the capture clock, and the last partial second is not
+/// reported.
+pub async fn try_file_receiver_with_stats<F>(
+    tx: mpsc::Sender<TimedMessage>,
+    mut source: IqAsyncSource,
+    serial: u64,
+    rate: f64,
+    base_timestamp: f64,
+    name: Option<String>,
+    mut on_stats: F,
+) -> Result<(), desperado::Error>
+where
+    F: FnMut(DemodStats) + Send,
+{
     if !matches!(rate, 2.4e6 | 6.0e6) || !base_timestamp.is_finite() {
         return Err(desperado::Error::other(format!(
             "Invalid IQ file replay clock: rate={rate}, base_timestamp={base_timestamp}"
         )));
     }
     let mut demodulator = ReplayDemodulator::new(rate);
+    let mut tracker = DemodStatsTracker::new(rate);
+    let mut samples_read = 0_u64;
     let outcome = loop {
         let buf = tokio::select! {
             biased;
@@ -159,8 +243,25 @@ pub async fn try_file_receiver(
             Some(Err(error)) => break Err(error),
             Some(Ok(buf)) => buf,
         };
-        for (sample_position, data) in demodulator.push(&buf) {
-            let tmsg = file_message(
+        let start = Instant::now();
+        let messages = demodulator.push(&buf);
+        let busy = start.elapsed();
+        samples_read += buf.len() as u64;
+        if let Some(stats) = tracker.record(
+            &buf,
+            demodulator.take_counters(),
+            messages
+                .iter()
+                .map(|(_, data)| level_dbfs(data.signal_level)),
+            busy,
+            base_timestamp + samples_read as f64 / rate,
+            None,
+        ) {
+            on_stats(stats);
+        }
+        for (sample_position, data) in messages {
+            let snr = tracker.snr(level_dbfs(data.signal_level));
+            let mut tmsg = file_message(
                 data,
                 serial,
                 rate,
@@ -168,6 +269,7 @@ pub async fn try_file_receiver(
                 sample_position,
                 name.clone(),
             );
+            tmsg.metadata[0].snr = snr;
             if tx.send(tmsg).await.is_err() {
                 return Ok(());
             }
@@ -176,7 +278,8 @@ pub async fn try_file_receiver(
     // A read error also ends the available prefix. Validate complete candidates
     // in that prefix without padding, then return the original read failure.
     for (sample_position, data) in demodulator.finish() {
-        let tmsg = file_message(
+        let snr = tracker.snr(level_dbfs(data.signal_level));
+        let mut tmsg = file_message(
             data,
             serial,
             rate,
@@ -184,6 +287,7 @@ pub async fn try_file_receiver(
             sample_position,
             name.clone(),
         );
+        tmsg.metadata[0].snr = snr;
         if tx.send(tmsg).await.is_err() {
             return outcome;
         }
@@ -208,7 +312,8 @@ fn file_message(
             system_timestamp: timestamp,
             gnss_timestamp: None,
             nanoseconds: None,
-            rssi: Some(10. * data.signal_level.log10() as f32),
+            rssi: Some(level_dbfs(data.signal_level)),
+            snr: None,
             serial,
             name,
         }],
@@ -219,6 +324,7 @@ fn file_message(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::source::demod::demod6000::demodulate6000;
     use crate::source::demod::ModeSMessage;
 
     fn decoded(position: usize) -> ModeSMessage {
@@ -230,8 +336,8 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn file_replay_keeps_sample_clock_across_tiny_and_short_chunks() {
+    /// Three DF17 frames at 6 MS/s, starting at samples 200, 1200 and 2500
+    fn synthetic_6000() -> Vec<num_complex::Complex<f32>> {
         use num_complex::Complex;
         let frame = [
             0x8d, 0x40, 0x62, 0x1d, 0x58, 0xc3, 0x82, 0xd6, 0x90, 0xc8, 0xac,
@@ -256,6 +362,46 @@ mod tests {
                 }
             }
         }
+        samples
+    }
+
+    #[test]
+    fn signal_level_is_the_mean_power_over_the_message() {
+        // Pulses of amplitude 0.9 fill half of each bit: 0.81 / 2
+        let expected = 10. * (0.81_f64 / 2.).log10();
+        for message in demodulate6000(&convert_f32_to_i16_iq(&synthetic_6000()))
+        {
+            let level = 10. * message.signal_level.log10();
+            assert!((level - expected).abs() < 0.05, "{level} vs {expected}");
+        }
+    }
+
+    #[test]
+    fn preamble_counts_do_not_depend_on_chunk_sizes() {
+        let samples = synthetic_6000();
+        let counts: Vec<_> = [1, 7, 719, 3400]
+            .into_iter()
+            .map(|size| {
+                let mut demodulator = ReplayDemodulator::new(6e6);
+                let mut messages = 0;
+                let (mut detected, mut retained) = (0, 0);
+                for chunk in samples.chunks(size) {
+                    messages += demodulator.push(chunk).len();
+                    let (d, r) = demodulator.take_counters();
+                    (detected, retained) = (detected + d, retained + r);
+                }
+                messages += demodulator.finish().len();
+                let (d, r) = demodulator.take_counters();
+                (messages, detected + d, retained + r)
+            })
+            .collect();
+        assert_eq!(counts[0], (3, 3, 3));
+        assert!(counts.iter().all(|&c| c == counts[0]), "{counts:?}");
+    }
+
+    #[tokio::test]
+    async fn file_replay_keeps_sample_clock_across_tiny_and_short_chunks() {
+        let samples = synthetic_6000();
         let expected: Vec<_> = demodulate6000(&convert_f32_to_i16_iq(&samples))
             .into_iter()
             .map(|msg| (msg.sample_position, msg.msg))

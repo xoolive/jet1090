@@ -16,9 +16,13 @@ const COLLECT_FOR: Duration = Duration::from_millis(5);
 pub(crate) struct Batch {
     client: Client,
     connection: Option<MultiplexedConnection>,
-    topic: String,
+    topic: Arc<str>,
+    /// Topic for receiver statistics: the message topic followed by
+    /// `:sensors`
+    sensors_topic: Arc<str>,
     retry: Duration,
-    messages: Vec<Arc<String>>,
+    /// Payloads with their topic
+    messages: Vec<(Arc<str>, Arc<String>)>,
     bytes: usize,
     deadline: Option<Instant>,
 }
@@ -32,7 +36,8 @@ impl Batch {
         Self {
             client,
             connection: Some(connection),
-            topic,
+            sensors_topic: format!("{topic}:sensors").into(),
+            topic: topic.into(),
             retry,
             messages: Vec::with_capacity(MAX_MESSAGES),
             bytes: 0,
@@ -48,6 +53,17 @@ impl Batch {
     }
 
     pub(crate) fn push(&mut self, payload: Arc<String>) {
+        let topic = self.topic.clone();
+        self.push_to(topic, payload);
+    }
+
+    /// Queue receiver statistics on the sensors topic
+    pub(crate) fn push_sensor(&mut self, payload: Arc<String>) {
+        let topic = self.sensors_topic.clone();
+        self.push_to(topic, payload);
+    }
+
+    fn push_to(&mut self, topic: Arc<str>, payload: Arc<String>) {
         // An oversized payload is accepted whole, as a singleton.
         assert!(
             !self.full()
@@ -57,7 +73,7 @@ impl Batch {
         self.deadline
             .get_or_insert_with(|| Instant::now() + COLLECT_FOR);
         self.bytes += payload.len();
-        self.messages.push(payload);
+        self.messages.push((topic, payload));
     }
 
     fn full(&self) -> bool {
@@ -106,11 +122,8 @@ impl Batch {
             .map_err(|error| (error.to_string(), false))?,
         };
         let mut pipeline = ::redis::pipe();
-        for payload in &self.messages {
-            pipeline
-                .cmd("PUBLISH")
-                .arg(&self.topic)
-                .arg(payload.as_str());
+        for (topic, payload) in &self.messages {
+            pipeline.cmd("PUBLISH").arg(&**topic).arg(payload.as_str());
         }
         let replies = pipeline
             .query_async::<Vec<i64>>(&mut connection)
@@ -175,11 +188,15 @@ mod tests {
     fn payload(value: usize) -> Arc<String> {
         Arc::new(value.to_string())
     }
+    fn payloads(batch: &Batch) -> Vec<Arc<String>> {
+        batch.messages.iter().map(|(_, p)| p.clone()).collect()
+    }
     fn empty() -> Batch {
         Batch {
             client: Client::open("redis://127.0.0.1:1/").unwrap(),
             connection: None,
             topic: "test-only".into(),
+            sensors_topic: "test-only:sensors".into(),
             retry: Duration::ZERO,
             messages: Vec::new(),
             bytes: 0,
@@ -220,7 +237,7 @@ mod tests {
         batch = empty();
         let large = Arc::new("x".repeat(MAX_BYTES + 1));
         batch.push(large.clone());
-        assert_eq!(batch.messages, [large]);
+        assert_eq!(payloads(&batch), [large]);
         assert!(batch.needs_flush_before(""));
         assert!(timeout(Duration::ZERO, batch.ready()).await.is_ok());
     }
@@ -305,10 +322,16 @@ mod tests {
         while let Some(args) = command(&mut reader).await? {
             if args.first().is_some_and(|arg| arg == b"PUBLISH") {
                 assert_eq!(args.len(), 3);
-                assert_eq!(args[1], b"test-only");
-                seen.lock().unwrap().push(Arc::new(
-                    String::from_utf8(args[2].clone()).unwrap(),
-                ));
+                // Statistics are recorded with their topic as a prefix
+                let prefix = match args[1].as_slice() {
+                    b"test-only" => "",
+                    b"test-only:sensors" => "sensors ",
+                    topic => panic!("unexpected topic {topic:?}"),
+                };
+                let payload = String::from_utf8(args[2].clone()).unwrap();
+                seen.lock()
+                    .unwrap()
+                    .push(Arc::new(format!("{prefix}{payload}")));
                 publications += 1;
                 if disconnect == Some(publications) {
                     return Ok(());
@@ -387,6 +410,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn sensor_statistics_use_their_own_topic_in_order() {
+        let server = server(None, Duration::ZERO).await;
+        let mut batch = server.batch(Duration::ZERO).await;
+        batch.push(payload(1));
+        batch.push_sensor(payload(2));
+        batch.push(payload(3));
+        batch.flush().await;
+        assert_eq!(
+            *server.seen.lock().unwrap(),
+            [payload(1), Arc::new("sensors 2".into()), payload(3)]
+        );
+    }
+
+    #[tokio::test]
     async fn reconnect_retry_warns_about_replayed_prefix() {
         let server = server(Some(2), Duration::ZERO).await;
         let mut batch = server.batch(Duration::from_millis(1)).await;
@@ -445,7 +482,7 @@ mod tests {
         batch.push(payload(1));
         let (_, uncertain) = batch.publish().await.unwrap_err();
         assert!(!uncertain);
-        assert_eq!(batch.messages, [payload(1)]);
+        assert_eq!(payloads(&batch), [payload(1)]);
     }
 
     #[tokio::test]
@@ -471,7 +508,7 @@ mod tests {
         )
         .await
         .unwrap());
-        assert_eq!(batch.messages, [payload(1)]);
+        assert_eq!(payloads(&batch), [payload(1)]);
         batch.retry = Duration::ZERO;
         batch.finish().await.unwrap();
     }
@@ -508,7 +545,7 @@ mod tests {
                 .await
         );
         assert!(batch.connection.is_none());
-        assert_eq!(batch.messages, [payload(1)]);
+        assert_eq!(payloads(&batch), [payload(1)]);
         assert!(health
             .lock()
             .unwrap()

@@ -311,6 +311,7 @@ pub async fn process_file_decode(
                 gnss_timestamp: None,
                 nanoseconds: None,
                 rssi: json.rssi,
+                snr: None,
                 serial: 0,
                 name: None,
             })

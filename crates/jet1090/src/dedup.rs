@@ -475,6 +475,7 @@ mod tests {
                 gnss_timestamp: Some(timestamp),
                 nanoseconds: None,
                 rssi: None,
+                snr: None,
                 serial,
                 name: None,
             }],
