@@ -44,7 +44,9 @@ runs:
             shasum -a 256 --check "${archive}.sha256"
           fi
           if [[ "$extension" == zip ]]; then
-            unzip -q "$archive"
+            # Git Bash on the Windows runner does not provide unzip.
+            DIST_ARCHIVE="$archive" powershell.exe -NoProfile -NonInteractive -Command \
+              'Expand-Archive -LiteralPath $env:DIST_ARCHIVE -DestinationPath . -ErrorAction Stop'
           else
             tar -xJf "$archive"
           fi
