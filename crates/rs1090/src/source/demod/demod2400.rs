@@ -1,27 +1,48 @@
-use super::{validate_modes_message, ModeSMessage, MODES_LONG_MSG_BYTES};
+use super::stats::DemodCounters;
+use super::{
+    validate_modes_message, ModeSMessage, MODES_LONG_MSG_BITS,
+    MODES_LONG_MSG_BYTES, MODES_SHORT_MSG_BITS,
+};
 
 // Minimum trailing samples needed to decode a full long message
 // This matches the TRAILING_SAMPLES from the original dump1090 implementation
 // which accounts for all phase variations and safety margin
 const MIN_TRAILING_SAMPLES: usize = 326;
 
+/// One preamble lasts 8 µs, about 20 samples at 2.4 MS/s
+pub const PREAMBLE_SPACING: u64 = 20;
+
 /// Incremental magnitude demodulation. Retain exactly the unscanned lookahead;
 /// every candidate position is visited once, regardless of input chunk sizes.
-#[derive(Default)]
 pub(crate) struct Demodulator2400 {
     samples: Vec<u16>,
     sample_offset: u64,
+    pub(crate) counters: DemodCounters,
+}
+
+impl Default for Demodulator2400 {
+    fn default() -> Self {
+        Self {
+            samples: Vec::new(),
+            sample_offset: 0,
+            counters: DemodCounters::new(PREAMBLE_SPACING),
+        }
+    }
 }
 
 impl Demodulator2400 {
     pub(crate) fn push(&mut self, samples: &[u16]) -> Vec<(u64, ModeSMessage)> {
         self.samples.extend_from_slice(samples);
-        let messages = demodulate2400(&self.samples)
-            .into_iter()
-            .map(|message| {
-                (self.sample_offset + message.sample_position as u64, message)
-            })
-            .collect();
+        let messages =
+            scan(&self.samples, self.sample_offset, &mut self.counters)
+                .into_iter()
+                .map(|message| {
+                    (
+                        self.sample_offset + message.sample_position as u64,
+                        message,
+                    )
+                })
+                .collect();
         let scanned = self.samples.len().saturating_sub(MIN_TRAILING_SAMPLES);
         self.samples.drain(..scanned);
         debug_assert!(self.samples.len() <= MIN_TRAILING_SAMPLES);
@@ -39,6 +60,31 @@ impl Demodulator2400 {
 }
 
 pub fn demodulate2400(samples: &[u16]) -> Vec<ModeSMessage> {
+    demodulate2400_counted(
+        samples,
+        0,
+        &mut DemodCounters::new(PREAMBLE_SPACING),
+    )
+}
+
+/// Same as [`demodulate2400`], also counting preambles into `counters`.
+///
+/// `offset` is the absolute sample position of the first sample, so that
+/// detections are deduplicated across consecutive buffers.
+pub fn demodulate2400_counted(
+    samples: &[u16],
+    offset: u64,
+    counters: &mut DemodCounters,
+) -> Vec<ModeSMessage> {
+    scan(samples, offset, counters)
+}
+
+/// `offset` is the absolute position of `samples[0]`, for counting
+fn scan(
+    samples: &[u16],
+    offset: u64,
+    counters: &mut DemodCounters,
+) -> Vec<ModeSMessage> {
     let mut results = vec![];
 
     // Ensure we have enough samples to process
@@ -56,6 +102,7 @@ pub fn demodulate2400(samples: &[u16]) -> Vec<ModeSMessage> {
         if let Some((high, base_signal, base_noise)) =
             check_preamble(&samples[j..j + 14])
         {
+            counters.detect(offset + j as u64);
             // Check for enough signal
             if base_signal * 2 < 3 * base_noise {
                 // about 3.5dB SNR
@@ -75,6 +122,7 @@ pub fn demodulate2400(samples: &[u16]) -> Vec<ModeSMessage> {
             {
                 continue 'jloop;
             }
+            counters.retain(offset + j as u64);
 
             // Try all phases
             let mut bestmsg = ModeSMessage {
@@ -123,7 +171,14 @@ pub fn demodulate2400(samples: &[u16]) -> Vec<ModeSMessage> {
                     bestmsg.score = score;
 
                     let mut scaled_signal_power = 0_u64;
-                    let signal_len = msg.len() * 12 / 5;
+                    // Mean power over the message bits (2.4 samples
+                    // per bit), as in readsb
+                    let msgbits = if msg[0] & 0x80 != 0 {
+                        MODES_LONG_MSG_BITS
+                    } else {
+                        MODES_SHORT_MSG_BITS
+                    };
+                    let signal_len = msgbits * 12 / 5;
                     for k in 0..signal_len {
                         let mag = samples[j + 19 + k] as u64;
                         scaled_signal_power += mag * mag;

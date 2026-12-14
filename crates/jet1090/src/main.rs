@@ -480,6 +480,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut redis_batch = redis_connection.map(|(client, connection)| {
         redis::Batch::new(client, connection, redis_topic, redis_retry_interval)
     });
+    // Receiver statistics are only forwarded when there is a Redis output
+    let mut demod_rx = redis_batch
+        .is_some()
+        .then(|| health::subscribe_demod_stats(&health));
 
     let filters = filters::Filters {
         df_filter: options
@@ -833,6 +837,36 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .flush_or_quit(&mut quit_rx).await {
                     break;
                 }
+                continue;
+            },
+            Some((serial, stats)) = async {
+                match demod_rx.as_mut() {
+                    Some(rx) => rx.recv().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                let Some(batch) = redis_batch.as_mut() else { continue };
+                let payload = sensor::SensorStats {
+                    serial,
+                    name: shared_dec
+                        .sensors
+                        .get(&serial)
+                        .and_then(|sensor| sensor.name.as_deref()),
+                    demod: &stats,
+                };
+                let payload = match serde_json::to_string(&payload) {
+                    Ok(payload) => Arc::new(payload),
+                    Err(error) => {
+                        warn!(%error, "Failed to serialize receiver statistics");
+                        continue;
+                    }
+                };
+                if batch.needs_flush_before(&payload)
+                    && !batch.flush_or_quit(&mut quit_rx).await
+                {
+                    break;
+                }
+                batch.push_sensor(payload);
                 continue;
             },
             maybe_msg = rx_dedup.recv() => maybe_msg,

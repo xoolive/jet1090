@@ -14,6 +14,7 @@ use std::sync::Arc;
 use tokio::sync::broadcast::error::RecvError;
 use tower_http::cors::{Any, CorsLayer};
 
+use crate::health;
 use crate::sensor::Sensor;
 use crate::snapshot::{Snapshot, StateVectors};
 use crate::SharedState;
@@ -104,7 +105,13 @@ async fn stream_messages(
 /// Returns decoding information about all sensors
 async fn sensors(State(shared): State<Arc<SharedState>>) -> impl IntoResponse {
     let state_vectors = shared.state_vectors.read().await;
-    Json(sensor_stats(&shared.sensors, &state_vectors))
+    let mut sensors = sensor_stats(&shared.sensors, &state_vectors);
+    for (serial, stats) in health::demod_stats(&shared.health) {
+        if let Some(sensor) = sensors.get_mut(&serial) {
+            sensor.demod = Some(stats);
+        }
+    }
+    Json(sensors)
 }
 
 /// Fill in the aircraft count and last timestamp of each sensor.

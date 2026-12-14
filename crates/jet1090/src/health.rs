@@ -3,6 +3,7 @@ use std::fmt::Write;
 use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Local};
+use rs1090::source::demod::stats::DemodStats;
 use tracing::field::{Field, Visit};
 use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::layer::{Context, Layer};
@@ -49,6 +50,10 @@ pub struct HealthState {
     // Sticky finite-input failures, independent of tracing filters and later
     // status updates. Checked after the input graph and outputs have drained.
     pub input_failures: BTreeMap<String, String>,
+    /// Latest receiver statistics of IQ sources, by sensor serial
+    pub demod: BTreeMap<u64, DemodStats>,
+    /// Receives every new receiver statistics snapshot (for Redis), if set
+    pub demod_tx: Option<tokio::sync::mpsc::Sender<(u64, DemodStats)>>,
 }
 
 pub type SharedHealth = Arc<Mutex<HealthState>>;
@@ -72,6 +77,31 @@ pub fn set_source_status(
 ) {
     let mut health = health.lock().expect("health state lock poisoned");
     health.sources.insert(source.to_string(), status);
+}
+
+#[cfg(feature = "sdr")]
+pub fn set_demod_stats(health: &SharedHealth, serial: u64, stats: DemodStats) {
+    let mut health = health.lock().expect("health state lock poisoned");
+    if let Some(tx) = &health.demod_tx {
+        // Statistics are dropped rather than slowing down the receiver
+        let _ = tx.try_send((serial, stats.clone()));
+    }
+    health.demod.insert(serial, stats);
+}
+
+/// Subscribe to new receiver statistics snapshots
+pub fn subscribe_demod_stats(
+    health: &SharedHealth,
+) -> tokio::sync::mpsc::Receiver<(u64, DemodStats)> {
+    let (tx, rx) = tokio::sync::mpsc::channel(64);
+    let mut health = health.lock().expect("health state lock poisoned");
+    health.demod_tx = Some(tx);
+    rx
+}
+
+pub fn demod_stats(health: &SharedHealth) -> BTreeMap<u64, DemodStats> {
+    let health = health.lock().expect("health state lock poisoned");
+    health.demod.clone()
 }
 
 #[cfg(any(feature = "sdr", test))]

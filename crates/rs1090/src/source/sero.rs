@@ -116,6 +116,7 @@ where
                     nanoseconds: capture_ns
                         .map(|ns| (ns % 86_400_000_000_000) as u64),
                     rssi: Some(rm.signal_level),
+                    snr: None,
                     serial: sensor.serial,
                     name: sensor_map.get(&sensor.serial).cloned(),
                 })

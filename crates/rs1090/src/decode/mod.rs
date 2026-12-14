@@ -660,6 +660,10 @@ pub struct SensorMetadata {
     /// The signal level
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rssi: Option<f32>,
+    /// Signal-to-noise ratio, in dB: signal level above the noise floor of
+    /// the receiver (IQ sources only)
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub snr: Option<f32>,
     /// The identifier of the receptor
     pub serial: u64,
     /// A possible name for the receptor

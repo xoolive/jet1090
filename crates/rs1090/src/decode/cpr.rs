@@ -1369,6 +1369,7 @@ mod tests {
                         gnss_timestamp: None,
                         nanoseconds: None,
                         rssi: None,
+                        snr: None,
                         name: None,
                     })
                     .collect();
