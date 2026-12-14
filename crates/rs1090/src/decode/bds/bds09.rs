@@ -171,8 +171,9 @@ pub struct AirborneVelocity {
     ///   - LSB = 25 ft
     ///   - Formula: diff = (value - 1) × 25 ft (signed by gnss_sign)
     ///   - Range: [0, 3,125] ft (value 1-126)
-    ///   - value=0 or 1: No information available (returns None)
-    ///   - value=127: 3,137.5 ft
+    ///   - value=0: No information available (returns None)
+    ///   - value=1: 0 ft
+    ///   - value=127: Saturation code (decoded as 3,150 ft by the formula)
     ///
     /// Uses GNSS HAE (Height Above Ellipsoid) if available, else GNSS MSL.
     /// For TC 9-10, only GNSS HAE used; field set to zeros if unavailable.
@@ -191,8 +192,8 @@ pub struct AirborneVelocity {
 /// Encoding:
 /// - LSB = 25 ft
 /// - Formula: difference = (value - 1) × 25 ft
-/// - Range: [0, 3,137.5] ft for values 1-127
-/// - value ≤ 1: No information available (returns None)
+/// - value=0: No information available (returns None)
+/// - value=1: 0 ft
 ///
 /// GNSS source priority:
 /// 1. GNSS HAE (Height Above Ellipsoid) - preferred
@@ -208,15 +209,7 @@ fn read_geobaro<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
         reader,
         (deku::ctx::Endian::Big, deku::ctx::BitSize(7)),
     )?;
-    let value = if value > 1 {
-        match gnss_sign {
-            Sign::Positive => Some(25 * (value as i16 - 1)),
-            Sign::Negative => Some(-25 * (value as i16 - 1)),
-        }
-    } else {
-        None
-    };
-    Ok(value)
+    Ok((value != 0).then(|| (i16::from(value) - 1) * 25 * gnss_sign.value()))
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, DekuRead, Clone)]
@@ -227,7 +220,7 @@ pub enum AirborneVelocitySubType {
     Reserved0(ReservedVelocityData),
 
     #[deku(id_pat = "1..=2")]
-    GroundSpeedDecoding(GroundSpeedDecoding),
+    GroundSpeedDecoding(#[deku(ctx = "subtype")] GroundSpeedDecoding),
 
     #[deku(id = "3")]
     AirspeedSubsonic(AirspeedSubsonicDecoding),
@@ -317,44 +310,51 @@ impl fmt::Display for Sign {
 /// Ground speed and track angle computed from components:
 /// - groundspeed = √(ew_vel² + ns_vel²)
 /// - track = atan2(ew_vel, ns_vel) converted to degrees (0-360°)
+/// - Both are unavailable if either component is unavailable.
 #[derive(Debug, PartialEq, Serialize, Deserialize, DekuRead, Copy, Clone)]
+#[deku(ctx = "subtype: u8", ctx_default = "1")]
+// Do not match airspeed objects in the untagged subtype enum when both
+// ground-velocity fields are absent.
+#[serde(deny_unknown_fields)]
 pub struct GroundSpeedDecoding {
     #[serde(skip, default = "Sign::positive")]
     pub ew_sign: Sign,
     #[deku(
         endian = "big",
         bits = "10",
-        map = "|val: u16| -> Result<_, DekuError> {
-            Ok(f64::from((val as i16 - 1) * ew_sign.value()))
-        }"
+        map = "|val: u16| Ok::<_, DekuError>(ground_component(val, *ew_sign, subtype))"
     )]
     #[serde(skip)]
-    pub ew_vel: f64,
+    pub ew_vel: Option<f64>,
     #[serde(skip, default = "Sign::positive")]
     pub ns_sign: Sign,
     #[serde(skip)]
     #[deku(
         endian = "big",
         bits = "10",
-        map = "|val: u16| -> Result<_, DekuError> {
-            Ok(f64::from((val as i16 - 1) * ns_sign.value()))
-        }"
+        map = "|val: u16| Ok::<_, DekuError>(ground_component(val, *ns_sign, subtype))"
     )]
-    pub ns_vel: f64,
+    pub ns_vel: Option<f64>,
     #[deku(
         skip,
-        default = "libm::hypot(f64::abs(*ew_vel), f64::abs(*ns_vel))"
+        default = "ew_vel.zip(*ns_vel).map(|(ew, ns)| libm::hypot(ew, ns))"
     )]
-    pub groundspeed: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub groundspeed: Option<f64>,
     #[deku(
         skip,
-        default = "
-        let h = libm::atan2(*ew_vel, *ns_vel) *
-            (360.0 / (2.0 * std::f64::consts::PI));
-        if h < 0.0 { h + 360. } else { h }
-        "
+        default = "ew_vel.zip(*ns_vel).map(|(ew, ns)| {
+            let h = libm::atan2(ew, ns).to_degrees();
+            if h < 0.0 { h + 360. } else { h }
+        })"
     )]
-    pub track: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub track: Option<f64>,
+}
+
+fn ground_component(raw: u16, sign: Sign, subtype: u8) -> Option<f64> {
+    let scale = if subtype == 2 { 4 } else { 1 };
+    (raw != 0).then(|| f64::from((raw as i16 - 1) * sign.value() * scale))
 }
 
 /// Airspeed Subsonic Decoding (Subtype 3)
@@ -651,12 +651,12 @@ impl fmt::Display for AirborneVelocity {
         writeln!(f, "  Airborne velocity over ground (BDS 0,9)")?;
         match &self.velocity {
             AirborneVelocitySubType::GroundSpeedDecoding(v) => {
-                writeln!(f, "  Track angle:   {}°", libm::round(v.track))?;
-                writeln!(
-                    f,
-                    "  Groundspeed:   {} kt",
-                    libm::round(v.groundspeed)
-                )?;
+                if let Some(track) = v.track {
+                    writeln!(f, "  Track angle:   {}°", libm::round(track))?;
+                }
+                if let Some(speed) = v.groundspeed {
+                    writeln!(f, "  Groundspeed:   {} kt", libm::round(speed))?;
+                }
             }
             AirborneVelocitySubType::AirspeedSubsonic(v) => {
                 if let Some(value) = v.airspeed {
@@ -717,12 +717,12 @@ mod tests {
                     velocity.velocity
                 {
                     assert_relative_eq!(
-                        _gsd.groundspeed,
+                        _gsd.groundspeed.unwrap(),
                         159.,
                         max_relative = 1e-2
                     );
                     assert_relative_eq!(
-                        _gsd.track,
+                        _gsd.track.unwrap(),
                         182.88,
                         max_relative = 1e-2
                     );
@@ -754,6 +754,77 @@ mod tests {
   GNSS delta:    550 ft
 "#
         )
+    }
+
+    #[test]
+    fn test_geo_minus_baro_zero_vs_unavailable() {
+        let (_, zero) =
+            Message::from_bytes((&hex!("8D3944ED9914580EA0BC818E26C6"), 0))
+                .unwrap();
+        let (_, unavailable) =
+            Message::from_bytes((&hex!("8DA05F219B06B6AF189400CBC33F"), 0))
+                .unwrap();
+        assert_eq!(serde_json::to_value(zero).unwrap()["geo_minus_baro"], 0);
+        assert!(serde_json::to_value(unavailable).unwrap()["geo_minus_baro"]
+            .is_null());
+    }
+
+    #[test]
+    fn test_groundspeed_missing_component() {
+        for bytes in [
+            hex!("8D4840D699000000003817C41822"), // subtype 1: both missing
+            hex!("8D4840D699000025A038176F0EE6"), // subtype 1: E-W missing
+            hex!("8D4840D69900650000381768D394"), // subtype 1: N-S missing
+            hex!("8D4840D69A000025A03817F475F6"), // subtype 2: E-W missing
+            hex!("8D4840D69A006500003817F3A884"), // subtype 2: N-S missing
+        ] {
+            let (_, msg) = Message::from_bytes((&bytes, 0)).unwrap();
+            let display = msg.to_string();
+            assert!(!display.contains("Groundspeed:"));
+            assert!(!display.contains("Track angle:"));
+            let json = serde_json::to_value(msg).unwrap();
+            assert_eq!(json["bds"], "09");
+            assert!(json.get("groundspeed").is_none());
+            assert!(json.get("track").is_none());
+            assert_eq!(json["vertical_rate"], 832);
+            assert_eq!(json["geo_minus_baro"], 550);
+        }
+    }
+
+    #[test]
+    fn test_groundspeed_subtype_scaling() {
+        for (bytes, speed, track) in [
+            // Raw 1 encodes a known zero component, not a missing value.
+            (hex!("8D4840D6990001002038007D5E39"), 0., 0.),
+            (hex!("8D4840D69A006500203817B6D4AD"), 400., 90.),
+            // Westbound and southbound: both components must be scaled.
+            (hex!("8D4840D699040480A03800B28E5F"), 5., 216.86989764584402),
+            (
+                hex!("8D4840D69A040480A0380029F54F"),
+                20.,
+                216.86989764584402,
+            ),
+        ] {
+            let (_, msg) = Message::from_bytes((&bytes, 0)).unwrap();
+            let json = serde_json::to_value(msg).unwrap();
+            assert_relative_eq!(json["groundspeed"].as_f64().unwrap(), speed);
+            assert_relative_eq!(json["track"].as_f64().unwrap(), track);
+        }
+    }
+
+    #[test]
+    fn test_velocity_json_preserves_subtype_fields() {
+        for bytes in [
+            hex!("8D4840D699000025A038176F0EE6"), // ground velocity unavailable
+            hex!("8D485020994409940838175B284F"), // ground speed and track
+            hex!("8DA05F219B06B6AF189400CBC33F"), // TAS and heading
+        ] {
+            let (_, msg) = Message::from_bytes((&bytes, 0)).unwrap();
+            let json = serde_json::to_value(msg).unwrap();
+            let decoded: Message =
+                serde_json::from_value(json.clone()).unwrap();
+            assert_eq!(serde_json::to_value(decoded).unwrap(), json);
+        }
     }
 
     #[test]

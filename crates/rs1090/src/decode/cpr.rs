@@ -699,9 +699,10 @@ pub fn decode_sensor_position(
             if let AirborneVelocitySubType::GroundSpeedDecoding(decoded) =
                 &velocity.velocity
             {
-                if let Some(state) = aircraft.get_mut(&adsb.icao24) {
-                    state.groundspeed =
-                        Some((msg.timestamp, decoded.groundspeed));
+                if let (Some(speed), Some(state)) =
+                    (decoded.groundspeed, aircraft.get_mut(&adsb.icao24))
+                {
+                    state.groundspeed = Some((msg.timestamp, speed));
                 }
             }
         }
@@ -1120,6 +1121,34 @@ mod tests {
     use crate::prelude::*;
     use approx::assert_relative_eq;
     use hexlit::hex;
+
+    #[test]
+    fn test_missing_groundspeed_does_not_replace_cpr_speed() {
+        let icao = "4840d6".parse::<ICAO>().unwrap();
+        let mut aircraft = BTreeMap::from([(icao, AircraftState::default())]);
+        let mut references = BTreeMap::new();
+        for (timestamp, bytes) in [
+            (1., hex!("8D4840D69A006500203817B6D4AD")), // 400 kt
+            (2., hex!("8D4840D699000025A038176F0EE6")), // E-W unavailable
+        ] {
+            let (_, message) = Message::from_bytes((&bytes, 0)).unwrap();
+            let mut msg = TimedMessage {
+                timestamp,
+                frame: bytes.to_vec(),
+                message: Some(message),
+                metadata: vec![],
+                decode_time: None,
+            };
+            decode_sensor_position(
+                &mut msg,
+                &mut aircraft,
+                &mut references,
+                &None,
+                false,
+            );
+            assert_eq!(aircraft[&icao].groundspeed, Some((1., 400.)));
+        }
+    }
 
     #[test]
     fn test_speed_check_follows_groundspeed() {

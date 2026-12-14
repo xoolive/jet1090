@@ -208,9 +208,8 @@ pub async fn update_snapshot(
                         aircraft.cur.vertical_rate = bds09.vertical_rate;
                         match &bds09.velocity {
                             GroundSpeedDecoding(spd) => {
-                                aircraft.cur.groundspeed =
-                                    Some(spd.groundspeed);
-                                aircraft.cur.track = Some(spd.track)
+                                aircraft.cur.groundspeed = spd.groundspeed;
+                                aircraft.cur.track = spd.track;
                             }
                             AirspeedSubsonic(spd) => {
                                 match spd.airspeed_type {
