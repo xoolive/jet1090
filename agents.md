@@ -249,6 +249,7 @@ Published automatically to <https://docs.rs/rs1090>
 ## Release
 
 - Ensure latest commit on master has no failing CI actions
+- Update the version in the `rs1090 = "x.y.z"` installation snippet of `crates/rs1090/readme.md` (the root `readme.md` is a symlink to it): `cargo release` does not do it
 - `cargo release [patch,minor]`
 - Release executables are built by cargo-dist workflows; Python wheels are built by maturin workflows; WebAssembly npm publishing uses the Trusted Publisher setup described above.
 
