@@ -353,7 +353,7 @@ async fn file_setup_cancellation_is_not_an_input_failure() {
         None,
         shutdown_rx,
         health.clone(),
-        crate::dedup::ClockGrids::default(),
+        rs1090::dedup::ClockGrids::default(),
     );
     tokio::time::timeout(Duration::from_secs(1), task)
         .await

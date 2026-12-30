@@ -1,15 +1,46 @@
-use rs1090::decode::DF;
-use rs1090::prelude::*;
+//! Merge the receptions of the same transmission by several receivers.
+//!
+//! Sources such as [`crate::source::beast::receiver`] send undecoded messages
+//! to a channel; [`deduplicate_messages`] merges and decodes them, and sends
+//! them to another channel. All receivers must have distinct serial numbers.
+//!
+//! ```no_run
+//! use rs1090::dedup::{deduplicate_messages, ClockGrids};
+//! use tokio::sync::mpsc;
+//!
+//! # async fn example() {
+//! let (tx, rx) = mpsc::channel(100); // clone `tx` for each source
+//! let (tx_dedup, mut rx_dedup) = mpsc::channel(100);
+//! // same values as jet1090: 450 ms to merge, 200 ms to reorder
+//! tokio::spawn(deduplicate_messages(
+//!     rx,
+//!     tx_dedup,
+//!     450,
+//!     200,
+//!     ClockGrids::default(),
+//! ));
+//! # drop(tx);
+//! while let Some(msg) = rx_dedup.recv().await {
+//!     // one entry in `msg.metadata` for each reception
+//! }
+//! # }
+//! ```
+use crate::decode::DF;
+use crate::prelude::*;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
+/// Documented name for `RUST_LOG`, from when this module was part of jet1090
 const TIMING_TARGET: &str = "jet1090::dedup::timing";
 
 /// Packed-Beast source IDs and current coarse-grid evidence, owned by ingress.
 /// Absence denotes other clock formats, not a receiver-quality assessment.
+///
+/// Fill it from the second callback of
+/// [`crate::source::beast::receiver_with_timing_callback`], or leave it empty.
 pub type ClockGrids = Arc<Mutex<HashMap<u64, bool>>>;
 
 const MAX_PENDING_GROUPS: usize = 4096;

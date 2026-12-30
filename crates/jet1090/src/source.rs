@@ -857,7 +857,7 @@ impl Source {
         name: Option<String>,
         mut shutdown_rx: tokio::sync::broadcast::Receiver<()>,
         health: SharedHealth,
-        clock_grids: crate::dedup::ClockGrids,
+        clock_grids: rs1090::dedup::ClockGrids,
     ) -> tokio::task::JoinHandle<()> {
         let source_label = self.health_label();
         match &self.address {
