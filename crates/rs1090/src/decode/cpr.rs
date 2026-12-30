@@ -62,6 +62,18 @@ const GROUNDSPEED_MAX_AGE_S: f64 = 300.0;
 /// ±25% (1060 to 1610 km/h for an aircraft at 1260 km/h).
 const POSITION_TOLERANCE_KM: f64 = 0.1;
 
+/// Consecutive rejected positions, consistent with each other, after which the
+/// last accepted position is considered wrong rather than the new ones.
+///
+/// When a receiver stalls, a message received before the interruption may be
+/// timestamped after it: the next positions are then too far for the elapsed
+/// time, and would be rejected for minutes.
+const RESYNC_POSITIONS: u8 = 4;
+
+/// Maximum distance to the last accepted position (km) for the above. Further
+/// positions remain rejected, as they may come from GPS spoofing.
+const RESYNC_MAX_DISTANCE_KM: f64 = 50.0;
+
 /// Maximum distance threshold for position jumps in short time (km)
 /// Used to detect reference-based decoding errors
 const MAX_POSITION_JUMP_KM: f64 = 500.0;
@@ -261,6 +273,9 @@ pub struct AircraftState {
     /// The most recent ground speed decoded from BDS 0,9, in knots, with
     /// its timestamp.
     groundspeed: Option<(f64, f64)>,
+    /// The last position rejected by the speed check, with its timestamp and
+    /// the number of consecutive rejected positions consistent with it.
+    rejected: Option<(f64, Position, u8)>,
     /// CPR state of the DF18 messages relayed for the same address, kept
     /// apart from the DF17 state (see [`decode_df18_position`]).
     df18: Option<Box<AircraftState>>,
@@ -847,6 +862,47 @@ pub fn decode_control_field_position(
     }
 }
 
+impl AircraftState {
+    /// The distance (km) an aircraft may cover between two timestamps.
+    ///
+    /// The speed is limited to 1200 km/h, or 1.2 times the aircraft's own
+    /// recent ground speed when it is faster (strong tailwind), give or take a
+    /// fixed distance for timestamp jitter and CPR rounding over sub-second
+    /// intervals.
+    fn max_distance_km(&self, from: f64, to: f64) -> f64 {
+        let max_speed_kmh = self
+            .groundspeed
+            .filter(|(ts, _)| (to - ts).abs() < GROUNDSPEED_MAX_AGE_S)
+            .map(|(_, gs)| GROUNDSPEED_MARGIN * gs * 1.852)
+            .unwrap_or(0.)
+            .max(MAX_AIRCRAFT_SPEED_KMH);
+        max_speed_kmh * (to - from).abs() / 3600.0 + POSITION_TOLERANCE_KM
+    }
+
+    /// Records a position rejected by the speed check, and returns whether
+    /// enough consecutive ones form a plausible trajectory to accept it.
+    fn resync(&mut self, timestamp: f64, pos: Position, distance: f64) -> bool {
+        if distance > RESYNC_MAX_DISTANCE_KM {
+            self.rejected = None;
+            return false;
+        }
+        let count = match self.rejected {
+            // The same message from several receivers only counts once
+            Some((ts, _, _)) if timestamp <= ts => return false,
+            Some((ts, previous, count))
+                if timestamp - ts < CPR_GLOBAL_MAX_TIME_DIFF_S
+                    && dist_haversine(&pos, &previous)
+                        <= self.max_distance_km(ts, timestamp) =>
+            {
+                count + 1
+            }
+            _ => 1,
+        };
+        self.rejected = Some((timestamp, pos, count));
+        count >= RESYNC_POSITIONS
+    }
+}
+
 /// Decodes the CPR position in `message` against the state of one aircraft.
 fn decode_position_state(
     message: &mut ME,
@@ -885,6 +941,8 @@ fn decode_position_state(
                     None => None,
                 };
             }
+            // Independent from the last accepted position
+            let global = pos.is_some();
 
             // If failed try to use previous reference
             // This is tricky though, use with extra care
@@ -912,29 +970,17 @@ fn decode_position_state(
                     // check would give false positives (e.g., after 2-hour gap,
                     // 5000km distance appears as 2500 km/h)
                     if time_diff_seconds < SPEED_VALIDATION_MAX_GAP_S {
-                        let time_diff_hours = time_diff_seconds / 3600.0;
-                        if time_diff_hours > 0.0 {
-                            // Reject positions requiring more than 1200 km/h,
-                            // or 1.2 times the aircraft's own recent ground
-                            // speed when it is faster (strong tailwind), give
-                            // or take a fixed distance for timestamp jitter
-                            // and CPR rounding over sub-second intervals.
-                            // Prevents GPS spoofing and position oscillations
-                            let max_speed_kmh = latest
-                                .groundspeed
-                                .filter(|(ts, _)| {
-                                    (timestamp - ts).abs()
-                                        < GROUNDSPEED_MAX_AGE_S
-                                })
-                                .map(|(_, gs)| GROUNDSPEED_MARGIN * gs * 1.852)
-                                .unwrap_or(0.)
-                                .max(MAX_AIRCRAFT_SPEED_KMH);
-                            if distance
-                                > max_speed_kmh * time_diff_hours
-                                    + POSITION_TOLERANCE_KM
-                            {
-                                pos = None;
-                            }
+                        // Prevents GPS spoofing and position oscillations
+                        if time_diff_seconds > 0.0
+                            && distance
+                                > latest.max_distance_km(
+                                    latest.timestamp,
+                                    timestamp,
+                                )
+                            && !(global
+                                && latest.resync(timestamp, new_pos, distance))
+                        {
+                            pos = None;
                         }
                     }
 
@@ -961,6 +1007,7 @@ fn decode_position_state(
                 // Then update the reference in aircraft
                 latest.pos = Some(pos);
                 latest.timestamp = timestamp;
+                latest.rejected = None;
                 latest.last_altitude = airborne.alt;
                 // Clear airport when airborne
                 latest.airport = None;
@@ -1256,10 +1303,80 @@ mod tests {
         // About 0.5 s apart, the distance tolerance absorbs the excess speed.
         assert_eq!(decoded(false, false), 20);
         assert_eq!(decoded(true, false), 20);
-        // 8 s apart, it does not: without its own ground speed, the
-        // positions after the gap are rejected; with it, they are decoded.
-        assert_eq!(decoded(false, true), 1);
+        // 8 s apart, it does not: without its own ground speed, the first
+        // three positions after the gap are rejected, until they prove
+        // consistent (RESYNC_POSITIONS); with it, they are all decoded.
+        assert_eq!(decoded(false, true), 3);
         assert_eq!(decoded(true, true), 6);
+    }
+
+    #[test]
+    fn test_positions_resume_after_receiver_stall() {
+        // Reception stalls for 3.7 s, and the last message received before is
+        // timestamped after the interruption. The aircraft then seems to move
+        // by 900 m in 0.4 s. Address and timestamps are not the real ones.
+        let before = [
+            (1002.066, "8d12345658b987c922aeb2fde826"),
+            (1002.644, "8d12345658b987c91eaecbc1057e"),
+            (1003.075, "8d12345658b987c91caedc259d00"),
+            (1003.494, "8d12345658b987c91aaeedf7b1e7"),
+            (1003.990, "8d12345658b980a9c85a1b4179d2"),
+            (1007.701, "8d12345658b987c912af166d22d9"),
+        ];
+        let after = [
+            (1008.147, "8d12345658b980a9ac5adc42f929"),
+            (1008.555, "8d12345658b980a9a85aee74955e"),
+            (1008.974, "8d12345658b980a9a65b01c22708"),
+            (1009.425, "8d12345658b980a9a45b13d97349"),
+            (1009.952, "8d12345658b980a9a05b2fef4b7f"),
+            (1010.405, "8d12345658b980a99c5b412c96db"),
+            (1010.954, "8d12345658b987c8e8b0218f740a"),
+            (1011.492, "8d12345658b987c8e4b03fd6339f"),
+        ];
+        let icao24 = ICAO::from_str("123456").unwrap();
+        // Whether each message is given a position
+        let decode = |aircraft: &mut BTreeMap<ICAO, AircraftState>,
+                      messages: &[(f64, &str)]| {
+            messages
+                .iter()
+                .map(|(timestamp, frame)| {
+                    let frame = hex::decode(frame).unwrap();
+                    let (_, message) =
+                        Message::from_bytes((&frame, 0)).unwrap();
+                    let DF::ExtendedSquitterADSB(mut adsb) = message.df else {
+                        unreachable!()
+                    };
+                    decode_position(
+                        &mut adsb.message,
+                        *timestamp,
+                        &icao24,
+                        aircraft,
+                        &mut None,
+                        &None,
+                    );
+                    let ME::BDS05 { inner, .. } = &adsb.message else {
+                        unreachable!()
+                    };
+                    inner.latitude.is_some()
+                })
+                .collect::<Vec<_>>()
+        };
+
+        let mut aircraft = BTreeMap::new();
+        decode(&mut aircraft, &before);
+        // The first positions could be errors, but they are consistent
+        assert_eq!(
+            decode(&mut aircraft, &after),
+            [false, false, false, true, true, true, true, true]
+        );
+
+        // The same trajectory remains rejected far from the last position:
+        // GPS spoofing is also consistent
+        let mut aircraft = BTreeMap::new();
+        decode(&mut aircraft, &before);
+        let state = aircraft.get_mut(&icao24).unwrap();
+        state.pos.as_mut().unwrap().latitude -= 1.;
+        assert_eq!(decode(&mut aircraft, &after), [false; 8]);
     }
 
     #[test]
