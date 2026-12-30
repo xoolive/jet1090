@@ -129,21 +129,6 @@ impl StateVectors {
     }
 }
 
-fn icao24(msg: &Message) -> Option<String> {
-    match &msg.df {
-        ShortAirAirSurveillance { ap, .. } => Some(ap.to_string()),
-        SurveillanceAltitudeReply { ap, .. } => Some(ap.to_string()),
-        SurveillanceIdentityReply { ap, .. } => Some(ap.to_string()),
-        AllCallReply { icao, .. } => Some(icao.to_string()),
-        LongAirAirSurveillance { ap, .. } => Some(ap.to_string()),
-        ExtendedSquitterADSB(ADSB { icao24, .. }) => Some(icao24.to_string()),
-        ExtendedSquitterTisB { cf, .. } => Some(cf.aa.to_string()),
-        CommBAltitudeReply { ap, .. } => Some(ap.to_string()),
-        CommBIdentityReply { ap, .. } => Some(ap.to_string()),
-        _ => None,
-    }
-}
-
 pub async fn update_snapshot(
     shared: &crate::SharedState,
     msg: &mut TimedMessage,
@@ -157,7 +142,7 @@ pub async fn update_snapshot(
         ..
     } = msg
     {
-        if let Some(icao24) = icao24(message) {
+        if let Some(icao24) = message.icao24() {
             let mut states = shared.state_vectors.write().await;
             let aircraft =
                 states
@@ -362,7 +347,7 @@ pub async fn store_history(
         ..
     } = msg
     {
-        if let Some(icao24) = icao24(&message) {
+        if let Some(icao24) = message.icao24() {
             let mut states = shared.state_vectors.write().await;
             let aircraft =
                 states

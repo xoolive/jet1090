@@ -7,6 +7,8 @@ pub mod decode;
 pub mod dedup;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod output;
+#[cfg(feature = "parquet")]
+pub mod parquet;
 pub mod source;
 
 pub mod prelude {

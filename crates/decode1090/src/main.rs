@@ -5,6 +5,7 @@ mod beast;
 mod cat48;
 mod error;
 mod file;
+mod parquet;
 
 use beast::{bds_code_from_decoded, extract_beast_frame};
 use clap::{Parser, Subcommand};
@@ -104,7 +105,8 @@ enum Commands {
         #[arg(long)]
         format: Option<String>,
 
-        /// Output file instead of stdout (.jsonl.zst enables Zstandard)
+        /// Output file instead of stdout (.jsonl.zst enables Zstandard,
+        /// .parquet writes a Parquet file)
         #[arg(long, short)]
         output: Option<String>,
 

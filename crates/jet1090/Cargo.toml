@@ -34,11 +34,12 @@ futures = "0.3.31"
 futures-util = "0.3.32"
 hex = "0.4.3"
 keepawake = "0.6.0"
+parquet = { version = "60.3.0", default-features = false, features = ["arrow", "zstd"] }
 ratatui = "0.30.0"
 redis = { version = "1.0.4", features = ["tokio-comp"] }
 regex = "1.12.2"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
-rs1090 = { version = "0.9.0", path = "../rs1090", features = ["aircraft", "sdr"] }
+rs1090 = { version = "0.9.0", path = "../rs1090", features = ["aircraft", "parquet", "sdr"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.149"
 soapysdr = { version = "0.5.1", optional = true }
@@ -50,6 +51,7 @@ tracing-subscriber = { version = "0.3.22", features = ["env-filter"] }
 url = "2.5.7"
 
 [dev-dependencies]
+arrow-array = "60.3.0"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 tokio = { version = "1.52.1", features = ["test-util"] }
 zip = { version = "9", default-features = false }

@@ -68,6 +68,13 @@ writes its footer.
   }
   ```
 
+- Convert a capture to [Parquet](https://parquet.apache.org/), with the same
+  columns as `jet1090 --output-parquet`:
+
+  ```sh
+  decode1090 file flight.jsonl.zst --reference LFBO --output flight.parquet
+  ```
+
 - Decode files. The `file` subcommand accepts JSONL and Beast CSV inputs directly, including compressed `.gz`, `.zst` and `.7z` files such as `.jsonl.zst`, `.jsonl.7z` and `.csv.7z`.
 
   ```sh

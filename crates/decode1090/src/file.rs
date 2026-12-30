@@ -31,6 +31,57 @@ pub struct JSONEntry {
     pub metadata: Vec<SensorMetadata>,
 }
 
+enum Output {
+    Stdout,
+    Jsonl(JsonlWriter),
+    Parquet(Box<crate::parquet::ParquetFile>),
+}
+
+impl Output {
+    /// The format depends on the extension.
+    async fn open(path: Option<String>) -> std::io::Result<Self> {
+        let Some(path) = path else {
+            return Ok(Self::Stdout);
+        };
+        if path.ends_with(".parquet") {
+            return Ok(Self::Parquet(Box::new(
+                crate::parquet::ParquetFile::create(&path)?,
+            )));
+        }
+        Ok(Self::Jsonl(JsonlWriter::open(path, false).await?))
+    }
+
+    async fn write(&mut self, msg: &TimedMessage) -> std::io::Result<()> {
+        if let Self::Parquet(file) = self {
+            return file.write(msg);
+        }
+        let json = match serde_json::to_string(msg) {
+            Ok(j) => j,
+            Err(e) => {
+                eprintln!("Serialization error: {}", e);
+                eprintln!("Message timestamp: {}", msg.timestamp);
+                eprintln!("Frame: {}", hex::encode(&msg.frame));
+                eprintln!("Message: {:?}", msg.message);
+                panic!("Failed to serialize message");
+            }
+        };
+        if let Self::Jsonl(file) = self {
+            file.write_line(&json).await
+        } else {
+            println!("{json}");
+            Ok(())
+        }
+    }
+
+    async fn finish(self) -> std::io::Result<()> {
+        match self {
+            Self::Stdout => Ok(()),
+            Self::Jsonl(mut file) => file.finish().await,
+            Self::Parquet(file) => file.finish(),
+        }
+    }
+}
+
 /// Refuse output aliases of an input before opening with truncation.
 fn ensure_distinct_output(
     inputs: &[String],
@@ -153,7 +204,7 @@ async fn process_entries(
     aircraft: &mut BTreeMap<ICAO, AircraftState>,
     references: &mut BTreeMap<u64, Option<Position>>,
     update_reference: &UpdateIf,
-    output_file: &mut Option<JsonlWriter>,
+    output: &mut Output,
     update_position: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let merged_metadata: Vec<SensorMetadata> = entries
@@ -191,21 +242,7 @@ async fn process_entries(
             .record_observed_bds()
             .finish();
 
-        let json = match serde_json::to_string(&msg) {
-            Ok(j) => j,
-            Err(e) => {
-                eprintln!("Serialization error: {}", e);
-                eprintln!("Message timestamp: {}", msg.timestamp);
-                eprintln!("Frame: {}", hex::encode(&msg.frame));
-                eprintln!("Message: {:?}", msg.message);
-                panic!("Failed to serialize message");
-            }
-        };
-        if let Some(file) = &mut *output_file {
-            file.write_line(&json).await?;
-        } else {
-            println!("{json}");
-        }
+        output.write(&msg).await?;
     }
     Ok(())
 }
@@ -224,11 +261,7 @@ pub async fn process_file_decode(
         return Err("--input-order requires --deduplication 0".into());
     }
     ensure_distinct_output(&inputs, output_path.as_deref())?;
-    let mut output_file = if let Some(out_path) = output_path {
-        Some(JsonlWriter::open(out_path, false).await?)
-    } else {
-        None
-    };
+    let mut output = Output::open(output_path).await?;
 
     let mut aircraft: BTreeMap<ICAO, AircraftState> = BTreeMap::new();
     let mut messages = Vec::new();
@@ -355,7 +388,7 @@ pub async fn process_file_decode(
                     &mut aircraft,
                     &mut references,
                     &update_reference,
-                    &mut output_file,
+                    &mut output,
                     update_position,
                 )
                 .await?;
@@ -371,15 +404,13 @@ pub async fn process_file_decode(
                 &mut aircraft,
                 &mut references,
                 &update_reference,
-                &mut output_file,
+                &mut output,
                 update_position,
             )
             .await?;
         }
     }
-    if let Some(file) = &mut output_file {
-        file.finish().await?;
-    }
+    output.finish().await?;
     Ok(())
 }
 
@@ -448,6 +479,72 @@ mod tests {
                 expected_output = Some(decoded);
             }
         }
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[tokio::test]
+    async fn parquet_output_has_the_same_messages_as_jsonl() {
+        use ::parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
+        use arrow_array::cast::AsArray;
+
+        let directory = std::env::temp_dir()
+            .join(format!("decode1090-parquet-{}", std::process::id()));
+        std::fs::create_dir(&directory).unwrap();
+        let path = |name: &str| directory.join(name).display().to_string();
+        let input = path("capture.jsonl.zst");
+        let lines = [
+            r#"{"timestamp":1791864597.5,"frame":"8d40058b58c901375147efd09357"}"#,
+            "not a message",
+            r#"{"timestamp":1791864597.0,"frame":"5d34530e459ca0"}"#,
+        ]
+        .join("\n");
+        std::fs::write(
+            &input,
+            zstd::stream::encode_all(lines.as_bytes(), 0).unwrap(),
+        )
+        .unwrap();
+        for output in [path("out.jsonl"), path("out.parquet")] {
+            process_file_decode(
+                vec![input.clone()],
+                None,
+                None,
+                Some(output),
+                0,
+                false,
+                true,
+            )
+            .await
+            .unwrap();
+        }
+        let expected: Vec<String> = std::fs::read_to_string(path("out.jsonl"))
+            .unwrap()
+            .lines()
+            .map(|line| {
+                let json: serde_json::Value =
+                    serde_json::from_str(line).unwrap();
+                json["frame"].as_str().unwrap().to_string()
+            })
+            .collect();
+        assert_eq!(expected.len(), 2);
+
+        assert!(!directory.join("out.parquet.part").exists());
+        let file = std::fs::File::open(path("out.parquet")).unwrap();
+        let rows = ParquetRecordBatchReaderBuilder::try_new(file)
+            .unwrap()
+            .build()
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap();
+        // Same messages, in the order of the input
+        let frames: Vec<String> = rows
+            .column_by_name("frame")
+            .unwrap()
+            .as_binary::<i32>()
+            .iter()
+            .map(|frame| hex::encode(frame.unwrap()))
+            .collect();
+        assert_eq!(frames, expected);
         std::fs::remove_dir_all(directory).unwrap();
     }
 

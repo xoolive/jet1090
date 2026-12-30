@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Parquet output
+
+- Add `--output-parquet` to write messages in a directory of Parquet files. A
+  new file starts every minute (`--parquet-interval`), and files are merged
+  every hour.
+- Convert captures to Parquet with `decode1090 file` when the output filename
+  ends in `.parquet`.
+
 ### Position speed check
 
 - Resume airborne positions within a few messages after a receiver stall. A
@@ -17,6 +25,8 @@
   the new `rs1090::dedup` module. The behavior of jet1090 is unchanged.
 - Remove dead code warnings when rs1090 is compiled without the `sdr` feature,
   and only depend on `tonic-prost-build` with the `sero` feature.
+- In Rust, add `Message::icao24()` and the `rs1090::parquet` module (`parquet`
+  feature).
 
 ## [0.9.0] - 2026-12-14
 
