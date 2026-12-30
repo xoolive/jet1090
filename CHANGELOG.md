@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+
+### Position speed check
+
+- Resume airborne positions within a few messages after a receiver stall. A
+  message received before the interruption but timestamped after it made the
+  next positions look too fast, and they were rejected for up to 2 minutes.
+  The fourth consecutive rejected position consistent with the previous ones
+  is now accepted, within 50 km of the last accepted position. Further
+  positions remain rejected, as they may come from GPS spoofing.
+
 ## [0.9.0] - 2026-12-14
 
 ### Upgrade notes
