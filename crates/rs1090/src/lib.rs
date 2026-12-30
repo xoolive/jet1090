@@ -4,6 +4,8 @@
 pub mod data;
 pub mod decode;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod dedup;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod output;
 pub mod source;
 

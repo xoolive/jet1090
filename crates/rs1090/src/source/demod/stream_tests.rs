@@ -213,6 +213,7 @@ fn magnitude_lookahead_is_carried_once_with_absolute_positions() {
     }
 }
 
+#[cfg(feature = "sdr")]
 #[tokio::test]
 #[ignore = "requires private captures: set RS1090_IQ_FIXTURES to decode_adsb"]
 async fn private_recordings_preserve_independently_verified_anchors() {

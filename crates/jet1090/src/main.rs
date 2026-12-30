@@ -1,6 +1,5 @@
 #![doc = include_str!("../readme.md")]
 
-mod dedup;
 mod filters;
 mod health;
 mod redis;
@@ -27,6 +26,7 @@ use rs1090::decode::cpr::{
     decode_sensor_position, reference_update_policy, AircraftState,
 };
 use rs1090::decode::serialize_config;
+use rs1090::dedup::{deduplicate_messages, ClockGrids};
 use rs1090::output::JsonlWriter;
 use rs1090::prelude::*;
 use sensor::Sensor;
@@ -746,7 +746,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (shutdown_tx, _shutdown_rx) = tokio::sync::broadcast::channel::<()>(1);
 
     // One ingress observer owns raw-grid evidence; dedup only consumes it.
-    let clock_grids = dedup::ClockGrids::default();
+    let clock_grids = ClockGrids::default();
     // Collect task handles for graceful shutdown
     let mut source_handles = Vec::new();
 
@@ -776,7 +776,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Conditionally spawn deduplication task
     if !options.no_deduplication {
         tokio::spawn(async move {
-            dedup::deduplicate_messages(
+            deduplicate_messages(
                 rx,
                 tx_dedup,
                 options.deduplication.unwrap_or(450),

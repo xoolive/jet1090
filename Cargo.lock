@@ -4321,7 +4321,6 @@ name = "rs1090-wasm"
 version = "0.9.0"
 dependencies = [
  "console_error_panic_hook",
- "getrandom 0.2.17",
  "hex",
  "js-sys",
  "rs1090",

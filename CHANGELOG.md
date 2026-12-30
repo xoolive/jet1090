@@ -11,6 +11,13 @@
   is now accepted, within 50 km of the last accepted position. Further
   positions remain rejected, as they may come from GPS spoofing.
 
+### rs1090 in Rust
+
+- In Rust, the deduplication of jet1090 is available to other applications in
+  the new `rs1090::dedup` module. The behavior of jet1090 is unchanged.
+- Remove dead code warnings when rs1090 is compiled without the `sdr` feature,
+  and only depend on `tonic-prost-build` with the `sero` feature.
+
 ## [0.9.0] - 2026-12-14
 
 ### Upgrade notes

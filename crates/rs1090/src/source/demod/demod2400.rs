@@ -14,12 +14,14 @@ pub const PREAMBLE_SPACING: u64 = 20;
 
 /// Incremental magnitude demodulation. Retain exactly the unscanned lookahead;
 /// every candidate position is visited once, regardless of input chunk sizes.
+#[cfg(any(feature = "sdr", test))]
 pub(crate) struct Demodulator2400 {
     samples: Vec<u16>,
     sample_offset: u64,
     pub(crate) counters: DemodCounters,
 }
 
+#[cfg(any(feature = "sdr", test))]
 impl Default for Demodulator2400 {
     fn default() -> Self {
         Self {
@@ -30,6 +32,7 @@ impl Default for Demodulator2400 {
     }
 }
 
+#[cfg(any(feature = "sdr", test))]
 impl Demodulator2400 {
     pub(crate) fn push(&mut self, samples: &[u16]) -> Vec<(u64, ModeSMessage)> {
         self.samples.extend_from_slice(samples);

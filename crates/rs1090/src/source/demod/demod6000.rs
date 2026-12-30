@@ -305,6 +305,7 @@ pub fn demodulate6000_counted(
 /// Continuous filtering/detection with bounded undecided lookahead. Each raw
 /// sample and candidate position is processed once; thresholds and validation
 /// are the same as the one-shot decoder.
+#[cfg(any(feature = "sdr", test))]
 pub(crate) struct Demodulator6000 {
     processor: MagnitudeProcessor,
     detector: PreambleDetector,
@@ -316,6 +317,7 @@ pub(crate) struct Demodulator6000 {
     pub(crate) counters: DemodCounters,
 }
 
+#[cfg(any(feature = "sdr", test))]
 impl Default for Demodulator6000 {
     fn default() -> Self {
         Self {
@@ -330,6 +332,7 @@ impl Default for Demodulator6000 {
     }
 }
 
+#[cfg(any(feature = "sdr", test))]
 impl Demodulator6000 {
     pub(crate) fn push(&mut self, iq: &[[i16; 2]]) -> Vec<(u64, ModeSMessage)> {
         for pair in iq {
