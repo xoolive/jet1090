@@ -445,6 +445,27 @@ pub struct Message {
     pub df: DF,
 }
 
+impl Message {
+    /// The address of the transponder, if the format contains one
+    ///
+    /// It is recovered from the parity field in most formats, hence not
+    /// guaranteed to be valid for messages received with errors.
+    pub fn icao24(&self) -> Option<String> {
+        match &self.df {
+            DF::ShortAirAirSurveillance { ap, .. }
+            | DF::SurveillanceAltitudeReply { ap, .. }
+            | DF::SurveillanceIdentityReply { ap, .. }
+            | DF::LongAirAirSurveillance { ap, .. }
+            | DF::CommBAltitudeReply { ap, .. }
+            | DF::CommBIdentityReply { ap, .. } => Some(ap.to_string()),
+            DF::AllCallReply { icao, .. } => Some(icao.to_string()),
+            DF::ExtendedSquitterADSB(adsb) => Some(adsb.icao24.to_string()),
+            DF::ExtendedSquitterTisB { cf, .. } => Some(cf.aa.to_string()),
+            _ => None,
+        }
+    }
+}
+
 impl DekuContainerRead<'_> for Message {
     fn from_reader<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
         input: (&mut R, usize),

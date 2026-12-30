@@ -2,6 +2,7 @@
 
 mod filters;
 mod health;
+mod parquet;
 mod redis;
 mod sensor;
 mod shell;
@@ -87,6 +88,14 @@ struct Options {
     /// Dump messages as JSONL (Zstandard if the filename ends in .jsonl.zst)
     #[arg(short, long, default_value=None, value_hint=ValueHint::FilePath)]
     output: Option<String>,
+
+    /// Write messages as Parquet files in a directory, merged every hour
+    #[arg(long, value_name = "DIRECTORY", value_hint=ValueHint::DirPath)]
+    output_parquet: Option<String>,
+
+    /// Duration of each Parquet file before they are merged, default to 60
+    #[arg(long, value_name = "SECONDS")]
+    parquet_interval: Option<u64>,
 
     /// Display a table in interactive mode (not compatible with verbose)
     #[arg(short, long)]
@@ -390,6 +399,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if cli_options.log_file.is_some() {
         options.log_file = cli_options.log_file;
     }
+    if cli_options.output_parquet.is_some() {
+        options.output_parquet = cli_options.output_parquet;
+    }
+    if cli_options.parquet_interval.is_some() {
+        options.parquet_interval = cli_options.parquet_interval;
+    }
     if cli_options.redis_url.is_some() {
         options.redis_url = cli_options.redis_url;
     }
@@ -497,6 +512,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(JsonlWriter::open(output_path, true).await?)
     } else {
         None
+    };
+
+    let mut parquet_batch = match options.output_parquet {
+        Some(directory) => Some(parquet::Batch::new(
+            expanduser(PathBuf::from(directory)),
+            options.parquet_interval,
+        )?),
+        None => None,
     };
 
     let aircraftdb = aircraft::aircraft().await;
@@ -829,9 +852,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 None => std::future::pending().await,
             }
         };
+        let parquet_ready = async {
+            match parquet_batch.as_ref() {
+                Some(batch) => batch.ready().await,
+                None => std::future::pending().await,
+            }
+        };
         let maybe_msg = tokio::select! {
             biased;
             _ = quit_rx.changed() => None,
+            _ = parquet_ready => {
+                if let Err(error) = parquet_batch
+                    .as_mut()
+                    .expect("Parquet batch ready")
+                    .flush()
+                    .await
+                {
+                    error!(%error, "Parquet output failed");
+                    output_failure = Some(error);
+                    shared_dec.request_quit();
+                    break;
+                }
+                continue;
+            },
             _ = batch_ready => {
                 if !redis_batch.as_mut().expect("Redis batch ready")
                     .flush_or_quit(&mut quit_rx).await {
@@ -920,6 +963,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         let is_in = filters::Filters::is_in(&filters, &msg);
 
+        // Full batches are flushed by `ready()` before the next message.
+        if is_in {
+            if let Some(batch) = &mut parquet_batch {
+                batch.push(&msg);
+            }
+        }
+
         if let Ok(json) = serde_json::to_string(&msg) {
             if is_in {
                 if options.verbose {
@@ -969,6 +1019,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         file.finish().await
     } else {
         Ok(())
+    };
+    let finished_file = match parquet_batch {
+        Some(batch) => finished_file.and(batch.finish().await),
+        None => finished_file,
     };
     let output_result = match output_failure {
         Some(error) => Err(error),

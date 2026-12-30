@@ -120,6 +120,97 @@ That format is easily accessible from several libraries across programming langu
     df <- ndjson::stream_in("output.jsonl")
     ```
 
+## Output as Parquet files
+
+The `--output-parquet` option writes messages in a directory of
+[Parquet](https://parquet.apache.org/) files, a compressed columnar format which
+many tools can query like a database, without any server:
+
+```sh
+jet1090 --output-parquet ~/adsb ws://localhost:9876/1234
+```
+
+A new file starts every minute, in one folder per (UTC) day. Shortly after each
+hour, the files of the previous hour are merged into a single one:
+
+```text
+adsb/date=2026-12-29/20261229T09Z.parquet
+adsb/date=2026-12-29/20261229T100000Z.parquet
+adsb/date=2026-12-29/20261229T100100Z.parquet
+adsb/date=2026-12-29/20261229T100200Z.parquet.part
+```
+
+The `.part` file is being written: it is not readable before it is complete, and
+remains unusable after a crash or a power loss. Combine this option with
+`--output` if you cannot afford to lose the last minute, or if you need to
+follow messages as they arrive. Existing files are never overwritten.
+
+Use `--parquet-interval` to change the duration of the small files, in seconds
+(60 by default). It must divide an hour: 10, 300, 3600, etc.
+
+Files left by a previous run are merged as well when jet1090 starts again. A
+query running at the very moment when files are merged may fail, or count
+messages twice: run it again.
+
+=== "DuckDB"
+
+    ```sql
+    SELECT timestamp, altitude, groundspeed
+    FROM 'adsb/**/*.parquet'
+    WHERE icao24 = '484175' AND date = '2026-12-29'
+    ORDER BY timestamp;
+    ```
+
+=== "Polars (Python)"
+
+    ```python
+    import polars as pl
+
+    df = (
+        pl.scan_parquet("adsb/**/*.parquet", hive_partitioning=True)
+        .filter(pl.col("icao24") == "484175")
+        .collect()
+    )
+    ```
+
+There is one row per message, with the following columns:
+
+| columns                                 | description                                                       |
+| --------------------------------------- | ----------------------------------------------------------------- |
+| `timestamp`                             | UTC, with a precision of 1 µs                                     |
+| `frame`                                 | the raw message (binary)                                          |
+| `icao24`, `df`, `bds`                   | `bds` is comma-separated (`50,60`) if a Comm-B reply is ambiguous |
+| `tisb`                                  | type of DF18 message, e.g. `ADSB_ES_NT` or `TISB_FINE`            |
+| `callsign`, `squawk`                    |                                                                   |
+| `latitude`, `longitude`, `altitude`     | degrees, feet                                                     |
+| `groundspeed`, `track`, `vertical_rate` | knots, degrees, feet/min                                          |
+| `ias`, `tas`, `mach`, `heading`, `roll` | knots, degrees                                                    |
+| `vrate_barometric`, `vrate_inertial`    | feet/min, from BDS 6,0                                            |
+| `selected_altitude`                     | feet                                                              |
+| `selected_altitude_fms`                 | feet, from BDS 4,0                                                |
+| `nacp`                                  | navigation accuracy category for position                         |
+| `metadata`                              | list of receptions: timestamps, `rssi`, `snr`, `serial`, `name`   |
+
+The metadata of each file contains `jet1090.version` and `jet1090.schema_version`
+(currently 1).
+
+Other decoded fields are only available in the JSON output, but they can be
+decoded again from `frame`.
+
+### Convert existing captures
+
+`decode1090 file` writes the same columns if the output filename ends in
+`.parquet`. It accepts the same inputs (plain or compressed JSONL, Beast CSV) and
+options as for JSONL output:
+
+```sh
+decode1090 file capture.jsonl.zst --reference LFBO --output capture.parquet
+```
+
+The result is a single file, with messages in the order of the input unless
+`--input-order=false` is set. Messages are decoded again, so provide the same
+reference as in the original recording.
+
 ## DF11 interrogator identifiers
 
 DF11 `interrogator` is a flat string, shared with uplink1030:
