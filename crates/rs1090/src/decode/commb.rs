@@ -678,20 +678,14 @@ impl DekuReader<'_, AC13Field> for DF20DataSelector {
             Err(e) => debug!("Hypothesis BDS60: {}", e.to_string()),
         }
 
-        let enum_id = &buf[0] & 0b111;
-        match (tc, enum_id) {
-            (31, id) if id < 2 => {
-                match  AircraftOperationStatus::try_from(buf.as_slice()) {
-                    Ok(bds65) => {
-                        result.bds65 = Some(bds65)
-                    }
-                    Err(e) => debug!("Hypothesis BDS65: {}", e.to_string())
-                }
+        // BDS 6,5 starts after the five-bit type code. Use the same
+        // airborne-only subtype policy as explicit Comm-B decoding.
+        if tc == 31 {
+            match super::bds::decode_bds(buf.as_slice(), 0x65) {
+                Ok(DecodedBds::Bds65(status)) => result.bds65 = Some(status),
+                Ok(_) => unreachable!(),
+                Err(e) => debug!("Hypothesis BDS65: {e}"),
             }
-            _ => debug!(
-                "Hypothesis BDS 6,5: invalid typecode {} (31) or category {} (0 or 1)",
-                tc, enum_id
-            )
         }
 
         Ok(result)
@@ -795,20 +789,14 @@ impl DekuReader<'_> for DF21DataSelector {
             Err(e) => debug!("Hypothesis BDS60: {}", e.to_string()),
         }
 
-        let enum_id = &buf[0] & 0b111;
-        match (tc, enum_id) {
-            (31, id) if id < 2 => {
-                match  AircraftOperationStatus::try_from(buf.as_slice()) {
-                    Ok(bds65) => {
-                        result.bds65 = Some(bds65)
-                    }
-                    Err(e) => debug!("Hypothesis BDS65: {}", e.to_string())
-                }
+        // BDS 6,5 starts after the five-bit type code. Use the same
+        // airborne-only subtype policy as explicit Comm-B decoding.
+        if tc == 31 {
+            match super::bds::decode_bds(buf.as_slice(), 0x65) {
+                Ok(DecodedBds::Bds65(status)) => result.bds65 = Some(status),
+                Ok(_) => unreachable!(),
+                Err(e) => debug!("Hypothesis BDS65: {e}"),
             }
-            _ => debug!(
-                "Hypothesis BDS 6,5: invalid typecode {} (31) or category {} (0 or 1)",
-                tc, enum_id
-            )
         }
 
         Ok(result)
@@ -1033,6 +1021,20 @@ mod tests {
             panic!("expected DF20");
         };
         assert!(bds.bds05.is_none());
+    }
+
+    #[test]
+    fn comm_b_status_starts_after_the_type_code() {
+        let frame = hex!("a8000800f82a272122d458cd30d7");
+        let CommBIdentityReply { bds, .. } =
+            Message::try_from(frame.as_slice()).unwrap().df
+        else {
+            panic!("expected DF21");
+        };
+        assert!(matches!(
+            bds.bds65,
+            Some(AircraftOperationStatus::Airborne(_))
+        ));
     }
 
     #[test]
