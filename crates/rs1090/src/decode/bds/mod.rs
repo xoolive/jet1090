@@ -315,7 +315,7 @@ pub fn decode_payload(
     let result = match bds_code {
         0x05 => {
             let tc = extract_tc(payload);
-            if !((9..=18).contains(&tc) || (20..=22).contains(&tc)) {
+            if !AirbornePosition::accepts_type_code(tc) {
                 return Err(DecodingError::TypeCodeMismatch {
                     bds_code,
                     received_tc: tc,
@@ -492,7 +492,7 @@ pub fn decode_bds(
     let result = match bds_code {
         0x05 => {
             let tc = extract_tc(payload);
-            if !((9..=18).contains(&tc) || (20..=22).contains(&tc)) {
+            if !AirbornePosition::accepts_type_code(tc) {
                 return Err(DecodingError::TypeCodeMismatch {
                     bds_code,
                     received_tc: tc,

@@ -133,6 +133,33 @@ pub struct AirbornePosition {
     pub longitude: Option<f64>,
 }
 
+impl AirbornePosition {
+    /// Decode a BDS 0,5 payload starting at its five-bit type code.
+    /// This reads a known register without applying Comm-B inference scores.
+    pub(in crate::decode) fn from_payload(
+        payload: &[u8],
+    ) -> Result<Self, DekuError> {
+        let mut reader = Reader::new(std::io::Cursor::new(payload));
+        let tc = u8::from_reader_with_ctx(
+            &mut reader,
+            (deku::ctx::Endian::Big, deku::ctx::BitSize(5)),
+        )?;
+        if !Self::accepts_type_code(tc) {
+            return Err(DekuError::Assertion(
+                format!(
+                    "Invalid typecode {tc} for BDS 0,5 (9 to 18 or 20 to 22)"
+                )
+                .into(),
+            ));
+        }
+        Self::from_reader_with_ctx(&mut reader, tc)
+    }
+
+    pub(crate) fn accepts_type_code(tc: u8) -> bool {
+        matches!(tc, 9..=18 | 20..=22)
+    }
+}
+
 /// Decode altitude value encoded on 12 bits (bits 9-20)
 ///
 /// Per ICAO Annex 10 Volume IV §3.1.2.6.5.4 and DO-260B §2.2.5.1.5:

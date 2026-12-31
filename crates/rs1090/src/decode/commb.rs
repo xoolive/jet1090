@@ -604,22 +604,20 @@ impl DekuReader<'_, AC13Field> for DF20DataSelector {
             return Ok(result);
         }
 
-        // Read the first 5 bits as a u8 and get the typecode
-        let tc = &buf[0] >> 3;
-        if (9..22).contains(&tc) && tc != 19 {
-            let mut input = std::io::Cursor::new(&buf);
-            let mut reader = Reader::new(&mut input);
-            reader.skip_bits(5, Order::Msb0)?;
-            match AirbornePosition::from_reader_with_ctx(&mut reader, tc) {
-                Ok(bds05) if bds05.alt == ac.0 => result.bds05 = Some(bds05),
-                Ok(_) => (),
-                Err(e) => debug!("Hypothesis BDS05: {}", e.to_string()),
+        // Missing altitude is not evidence for a position report. Retain
+        // exact agreement as a conservative inference rule, even for
+        // TC 20–22 where GNSS and pressure altitude can legitimately differ.
+        let tc = buf[0] >> 3;
+        if let Some(alt) = ac.0 {
+            if AirbornePosition::accepts_type_code(tc) {
+                match AirbornePosition::from_payload(buf.as_slice()) {
+                    Ok(bds05) if bds05.alt == Some(alt) => {
+                        result.bds05 = Some(bds05);
+                    }
+                    Ok(_) => (),
+                    Err(e) => debug!("Hypothesis BDS05: {e}"),
+                }
             }
-        } else {
-            debug!(
-                "Hypothesis BDS05: Typecode inconsistency {} should be in [9, 18] or [20, 22]",
-                tc
-            )
         }
         match DataLinkCapability::try_from(buf.as_slice()) {
             Ok(bds10) => result.bds10 = Some(bds10),
@@ -1017,6 +1015,25 @@ mod tests {
     use super::*;
     use crate::prelude::*;
     use hexlit::hex;
+
+    #[test]
+    fn df20_position_altitude_evidence() {
+        let frame = hex!("a0001838b0c382d690c8ac000000");
+        let CommBAltitudeReply { bds, .. } =
+            Message::try_from(frame.as_slice()).unwrap().df
+        else {
+            panic!("expected DF20");
+        };
+        assert_eq!(bds.bds05.unwrap().alt, Some(38000));
+
+        let frame = hex!("a1000000918807006004003a34a4");
+        let CommBAltitudeReply { bds, .. } =
+            Message::try_from(frame.as_slice()).unwrap().df
+        else {
+            panic!("expected DF20");
+        };
+        assert!(bds.bds05.is_none());
+    }
 
     #[test]
     #[cfg(feature = "bds-infer")]
