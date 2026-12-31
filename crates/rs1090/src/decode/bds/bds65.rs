@@ -174,8 +174,8 @@ pub struct CapabilityClassAirborne {
     /// Target State Report Capability
     pub ts: bool,
 
-    #[deku(bits = "2")]
-    #[deku(pad_bits_after = "6")] //reserved
+    // Includes 6 reserved bits.
+    #[deku(bits = "8", map = "|v: u8| Ok::<_, DekuError>(v >> 6)")]
     #[serde(rename = "TC")]
     /// Target Trajectory Change Report Capability
     /// - 0: No capability for Trajectory Change Reports
@@ -264,8 +264,8 @@ pub struct CapabilityClassSurface {
     pub poe: bool,
 
     /// Aircraft has ADS-B 1090ES Receive Capability
-    #[deku(bits = "1")]
-    #[deku(pad_bits_after = "2")] // reserved
+    // Includes 2 reserved bits.
+    #[deku(bits = "3", map = "|v: u8| Ok::<_, DekuError>(v >> 2 != 0)")]
     #[serde(rename = "1090ES")]
     pub es1090: bool,
 
@@ -543,8 +543,8 @@ pub struct AirborneV1 {
     /// Barometric Altitude Integrity (BAI)
     pub barometric_altitude_integrity: u8,
 
-    #[deku(bits = "1")]
-    #[deku(pad_bits_after = "2")] // reserved
+    // Includes 2 reserved bits.
+    #[deku(bits = "3", map = "|v: u8| Ok::<_, DekuError>(v >> 2)")]
     #[serde(rename = "HRD")]
     // 1 for magnetic, 0 for true north
     pub horizontal_reference_direction: u8,
@@ -583,8 +583,7 @@ pub struct AirborneV2 {
     // 1 for magnetic, 0 for true north
     pub horizontal_reference_direction: u8,
 
-    #[deku(bits = "1")]
-    #[deku(pad_bits_after = "1")]
+    #[deku(bits = "2", map = "|v: u8| Ok::<_, DekuError>(v >> 1)")]
     #[serde(rename = "SILs")]
     /// SIL supplement bit, only in version 2:
     /// 0 means per hour,
@@ -741,8 +740,8 @@ pub struct SurfaceV1 {
     /// NIC supplement bit (NICs)
     pub nic_s: u8,
 
-    #[deku(bits = "4")]
-    #[deku(pad_bits_after = "2")] // reserved
+    // Includes 2 reserved bits.
+    #[deku(bits = "6", map = "|v: u8| Ok::<_, DekuError>(v >> 2)")]
     #[serde(rename = "NACp")]
     /// Navigation Accuracy Category for position, version 1,2
     pub nac_p: u8,
@@ -756,8 +755,7 @@ pub struct SurfaceV1 {
     #[serde(rename = "TAH")]
     pub track_angle_or_heading: u8,
 
-    #[deku(bits = "1")]
-    #[deku(pad_bits_after = "2")]
+    #[deku(bits = "3", map = "|v: u8| Ok::<_, DekuError>(v >> 2)")]
     #[serde(rename = "HRD")]
     // 1 for magnetic, 0 for true north
     pub horizontal_reference_direction: u8,
@@ -771,8 +769,7 @@ pub struct SurfaceV2 {
     /// NIC suppelement A (NICa)
     pub nic_a: u8,
 
-    #[deku(bits = "4")]
-    #[deku(pad_bits_after = "2")]
+    #[deku(bits = "6", map = "|v: u8| Ok::<_, DekuError>(v >> 2)")]
     #[serde(rename = "NACp")]
     /// Navigation Accuracy Category for position (NACp)
     pub nac_p: u8,
@@ -791,8 +788,8 @@ pub struct SurfaceV2 {
     // 1 for magnetic, 0 for true north
     pub horizontal_reference_direction: u8,
 
-    #[deku(bits = "1")] // ME 55
-    #[deku(pad_bits_after = "1")] // reserved
+    // ME 55, followed by 1 reserved bit.
+    #[deku(bits = "2", map = "|v: u8| Ok::<_, DekuError>(v >> 1)")]
     #[serde(rename = "SILs")]
     /// SIL supplement bit, only in version 2:
     /// 0 means per hour,

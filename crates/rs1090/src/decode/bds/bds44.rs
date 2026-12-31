@@ -80,7 +80,6 @@ pub struct MeteorologicalRoutineAirReport {
     ///   - 3: DME/DME (Distance Measuring Equipment)
     ///   - 4: VOR/DME (VHF Omnidirectional Range / DME)
     ///   - 5-15: Reserved
-    #[deku(bits = 4)]
     #[deku(reader = "read_figure_of_merit(deku::reader)")]
     pub figure_of_merit: FigureOfMerit,
 
@@ -180,24 +179,11 @@ fn read_figure_of_merit<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
 fn read_wind_speed<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
     reader: &mut Reader<R>,
 ) -> Result<Option<u16>, DekuError> {
-    let status = bool::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(1)),
-    )?;
-    let value = u16::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(9)),
-    )?;
-
-    if !status {
-        if value != 0 {
-            return Err(DekuError::Assertion(
-                "Invalid wind speed value".into(),
-            ));
-        } else {
-            return Ok(None);
-        }
-    }
+    let Some(value) =
+        super::read_with_status::<9>(reader, "Invalid wind speed value")?
+    else {
+        return Ok(None);
+    };
     // hard-reject: wind speed > 250 kt is
     // outside operational envelopes (worst recorded jet-stream cores ~200 kt).
     #[cfg(feature = "bds-infer")]
@@ -270,22 +256,11 @@ fn read_temperature<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
 fn read_pressure<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
     reader: &mut Reader<R>,
 ) -> Result<Option<u16>, DekuError> {
-    let status = bool::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(1)),
-    )?;
-    let value = u16::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(11)),
-    )?;
-
-    if !status {
-        if value != 0 {
-            return Err(DekuError::Assertion("Invalid pressure value".into()));
-        } else {
-            return Ok(None);
-        }
-    }
+    let Some(value) =
+        super::read_with_status::<11>(reader, "Invalid pressure value")?
+    else {
+        return Ok(None);
+    };
 
     // BDS 4,4 Average Static Pressure: 11-bit value represents pressure directly in hPa
     // Per ICAO Doc 9871 Table A-2-68:
@@ -299,24 +274,11 @@ fn read_pressure<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
 fn read_turbulence<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
     reader: &mut Reader<R>,
 ) -> Result<Option<Turbulence>, DekuError> {
-    let status = bool::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(1)),
-    )?;
-    let value = u8::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(2)),
-    )?;
-
-    if !status {
-        if value != 0 {
-            return Err(DekuError::Assertion(
-                "Invalid turbulence status".into(),
-            ));
-        } else {
-            return Ok(None);
-        }
-    }
+    let Some(_value) =
+        super::read_with_status::<2>(reader, "Invalid turbulence status")?
+    else {
+        return Ok(None);
+    };
 
     // hard-reject: turbulence is operationally never populated in civil-airliner
     // BDS 4,4 transmissions; a non-null value almost certainly means this
@@ -328,7 +290,7 @@ fn read_turbulence<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
 
     #[cfg(not(feature = "bds-infer"))]
     {
-        let value = match value {
+        let value = match _value {
             0 => Some(Turbulence::Nil),
             1 => Some(Turbulence::Light),
             2 => Some(Turbulence::Moderate),
@@ -342,22 +304,11 @@ fn read_turbulence<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
 fn read_humidity<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
     reader: &mut Reader<R>,
 ) -> Result<Option<f64>, DekuError> {
-    let status = bool::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(1)),
-    )?;
-    let value = u8::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(6)),
-    )?;
-
-    if !status {
-        if value != 0 {
-            return Err(DekuError::Assertion("Invalid humidity value".into()));
-        } else {
-            return Ok(None);
-        }
-    }
+    let Some(_value) =
+        super::read_with_status::<6>(reader, "Invalid humidity value")?
+    else {
+        return Ok(None);
+    };
 
     // hard-reject: humidity is operationally never populated in civil-airliner
     // BDS 4,4 transmissions; a non-null value almost certainly means this
@@ -368,7 +319,7 @@ fn read_humidity<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
     ));
 
     #[cfg(not(feature = "bds-infer"))]
-    Ok(Some(value as f64 * 100. / 64.))
+    Ok(Some(_value as f64 * 100. / 64.))
 }
 
 #[cfg(test)]

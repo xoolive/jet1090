@@ -89,6 +89,55 @@ use deku::{DekuContainerRead, DekuError, DekuReader};
 use serde::Serialize;
 use std::fmt;
 
+// A clear status bit requires all data bits (including sign) to be zero.
+fn valid_status(field: u64, data_bits: usize) -> bool {
+    field == 0 || field >= 1 << data_bits
+}
+
+/// Read a status bit followed by N data bits, including any sign bit.
+/// Missing values must have an entirely clear data field.
+fn read_with_status<const N: usize>(
+    reader: &mut deku::reader::Reader<
+        impl deku::no_std_io::Read + deku::no_std_io::Seek,
+    >,
+    invalid: &'static str,
+) -> Result<Option<u16>, DekuError> {
+    use deku::ctx::{BitSize, Endian};
+    const {
+        assert!(N > 0 && N < 16);
+    }
+    let field =
+        u16::from_reader_with_ctx(reader, (Endian::Big, BitSize(N + 1)))?;
+    if field == 0 {
+        Ok(None)
+    } else if !valid_status(u64::from(field), N) {
+        Err(DekuError::Assertion(invalid.into()))
+    } else {
+        Ok(Some(field & ((1 << N) - 1)))
+    }
+}
+
+// Keep the sign separate because some fields reserve values of the
+// remaining bits regardless of sign (track rate and vertical rate).
+struct SignedField {
+    negative: bool,
+    value: u16,
+}
+
+fn read_signed_with_status<const N: usize>(
+    reader: &mut deku::reader::Reader<
+        impl deku::no_std_io::Read + deku::no_std_io::Seek,
+    >,
+    invalid: &'static str,
+) -> Result<Option<SignedField>, DekuError> {
+    let sign_bit = 1 << (N - 1);
+    let raw = read_with_status::<N>(reader, invalid)?;
+    Ok(raw.map(|raw| SignedField {
+        negative: raw & sign_bit != 0,
+        value: raw & (sign_bit - 1),
+    }))
+}
+
 /// Error type for BDS decoding operations
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub enum DecodingError {

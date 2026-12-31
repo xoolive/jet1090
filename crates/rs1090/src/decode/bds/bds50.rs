@@ -161,30 +161,16 @@ pub struct TrackAndTurnReport {
 fn read_roll<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
     reader: &mut Reader<R>,
 ) -> Result<Option<f64>, DekuError> {
-    let status = bool::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(1)),
-    )?;
-    let sign = u8::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(1)),
-    )?;
-    let value = u16::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(9)),
-    )?;
+    let Some(super::SignedField { negative, value }) =
+        super::read_signed_with_status::<10>(
+            reader,
+            "Non-null value with invalid status: roll angle",
+        )?
+    else {
+        return Ok(None);
+    };
 
-    if !status {
-        if (sign != 0) | (value != 0) {
-            return Err(DekuError::Assertion(
-                "Non-null value with invalid status: roll angle".into(),
-            ));
-        } else {
-            return Ok(None);
-        }
-    }
-
-    let roll = if sign > 0 {
+    let roll = if negative {
         (value as f64 - 512.) * 45. / 256.
     } else {
         value as f64 * 45. / 256.
@@ -204,30 +190,16 @@ fn read_roll<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
 fn read_track<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
     reader: &mut Reader<R>,
 ) -> Result<Option<f64>, DekuError> {
-    let status = bool::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(1)),
-    )?;
-    let sign = u8::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(1)),
-    )?;
-    let value = u16::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(10)),
-    )?;
+    let Some(super::SignedField { negative, value }) =
+        super::read_signed_with_status::<11>(
+            reader,
+            "Non-null value with invalid status: track angle",
+        )?
+    else {
+        return Ok(None);
+    };
 
-    if !status {
-        if (sign != 0) | (value != 0) {
-            return Err(DekuError::Assertion(
-                "Non-null value with invalid status: track angle".into(),
-            ));
-        } else {
-            return Ok(None);
-        }
-    }
-
-    let value = if sign == 1 {
+    let value = if negative {
         value as i16 - 1024
     } else {
         value as i16
@@ -243,24 +215,13 @@ fn read_track<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
 fn read_groundspeed<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
     reader: &mut Reader<R>,
 ) -> Result<Option<u16>, DekuError> {
-    let status = bool::from_reader_with_ctx(
+    let Some(value) = super::read_with_status::<10>(
         reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(1)),
-    )?;
-    let value = u16::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(10)),
-    )?;
-
-    if !status {
-        if value != 0 {
-            return Err(DekuError::Assertion(
-                "Non-null value with invalid status: groundspeed".into(),
-            ));
-        } else {
-            return Ok(None);
-        }
-    }
+        "Non-null value with invalid status: groundspeed",
+    )?
+    else {
+        return Ok(None);
+    };
 
     let gs = value * 2;
     // hard-reject: groundspeed > 700 kt is outside the civil-airliner envelope.
@@ -276,34 +237,20 @@ fn read_groundspeed<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
 fn read_rate<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
     reader: &mut Reader<R>,
 ) -> Result<Option<f64>, DekuError> {
-    let status = bool::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(1)),
-    )?;
-    let sign = u8::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(1)),
-    )?;
-    let value = u16::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(9)),
-    )?;
-
-    if !status {
-        if (sign != 0) | (value != 0) {
-            return Err(DekuError::Assertion(
-                "Non-null value with invalid status: track rate".into(),
-            ));
-        } else {
-            return Ok(None);
-        }
-    }
+    let Some(super::SignedField { negative, value }) =
+        super::read_signed_with_status::<10>(
+            reader,
+            "Non-null value with invalid status: track rate",
+        )?
+    else {
+        return Ok(None);
+    };
 
     if value == 0b111111111 {
         return Ok(None);
     }
 
-    let value = if sign == 1 {
+    let value = if negative {
         value as i16 - 512
     } else {
         value as i16
@@ -316,24 +263,13 @@ fn read_rate<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
 fn read_tas<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
     reader: &mut Reader<R>,
 ) -> Result<Option<u16>, DekuError> {
-    let status = bool::from_reader_with_ctx(
+    let Some(value) = super::read_with_status::<10>(
         reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(1)),
-    )?;
-    let value = u16::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(10)),
-    )?;
-
-    if !status {
-        if value != 0 {
-            return Err(DekuError::Assertion(
-                "Non-null value with invalid status: true air speed".into(),
-            ));
-        } else {
-            return Ok(None);
-        }
-    }
+        "Non-null value with invalid status: true air speed",
+    )?
+    else {
+        return Ok(None);
+    };
 
     let tas = value * 2;
 

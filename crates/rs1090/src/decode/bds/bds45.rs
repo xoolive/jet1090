@@ -139,26 +139,17 @@ pub enum Level {
 fn read_level<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
     reader: &mut Reader<R>,
 ) -> Result<Option<Level>, DekuError> {
-    let status = bool::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(1)),
-    )?;
-    let value = u8::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(2)),
-    )?;
-
-    trace!("Reading status {} value {}", status, value);
-
-    match (status, value) {
-        (true, 0) => Ok(Some(Level::Nil)),
-        (true, 1) => Ok(Some(Level::Light)),
-        (true, 2) => Ok(Some(Level::Moderate)),
-        (true, 3) => Ok(Some(Level::Severe)),
-        (true, _) => unreachable!(),
-        (false, 0) => Ok(None),
-        (false, _) => Err(DekuError::Assertion("Invalid level value".into())),
-    }
+    Ok(
+        super::read_with_status::<2>(reader, "Invalid level value")?.map(
+            |value| match value {
+                0 => Level::Nil,
+                1 => Level::Light,
+                2 => Level::Moderate,
+                3 => Level::Severe,
+                _ => unreachable!(),
+            },
+        ),
+    )
 }
 
 /// Like [`read_level`] but also rejects any non-null result under `bds-infer`.
@@ -240,48 +231,21 @@ fn read_temperature<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
 fn read_pressure<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
     reader: &mut Reader<R>,
 ) -> Result<Option<u32>, DekuError> {
-    let status = bool::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(1)),
-    )?;
-    let value = u32::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(11)),
-    )?;
-
-    trace!("Reading pressure status {} value {}", status, value);
-
     // No scaling formula needed (unlike BDS 4,0 which uses 800 + value * 0.1)
-    match (status, value) {
-        (true, value) => Ok(Some(value)),
-        //(false, _) => Ok(None),
-        // In practice, I see quite some pressure fields with invalid status but non zero values
-        (false, 0) => Ok(None),
-        (false, _) => {
-            Err(DekuError::Assertion("Invalid pressure value".into()))
-        }
-    }
+    // In practice, I see quite some pressure fields with invalid status but non zero values
+    Ok(
+        super::read_with_status::<11>(reader, "Invalid pressure value")?
+            .map(u32::from),
+    )
 }
 
 fn read_height<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
     reader: &mut Reader<R>,
 ) -> Result<Option<u32>, DekuError> {
-    let status = bool::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(1)),
-    )?;
-    let value = u32::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(12)),
-    )?;
-
-    trace!("Reading height status {} value {}", status, value);
-
-    match (status, value) {
-        (true, value) => Ok(Some(value * 16)),
-        (false, 0) => Ok(None),
-        (false, _) => Err(DekuError::Assertion("Invalid height value".into())),
-    }
+    Ok(
+        super::read_with_status::<12>(reader, "Invalid height value")?
+            .map(|v| u32::from(v) * 16),
+    )
 }
 
 fn fail_if_not_zero(value: u8) -> Result<u8, DekuError> {

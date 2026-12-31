@@ -207,24 +207,13 @@ impl TargetSource {
 fn read_selected<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
     reader: &mut Reader<R>,
 ) -> Result<Option<u16>, DekuError> {
-    let status = bool::from_reader_with_ctx(
+    let Some(value) = super::read_with_status::<12>(
         reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(1)),
-    )?;
-    let value = u16::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(12)),
-    )?;
-
-    if !status {
-        if value != 0 {
-            return Err(DekuError::Assertion(
-                "Invalid selected_fms or mcp value".into(),
-            ));
-        } else {
-            return Ok(None);
-        }
-    }
+        "Invalid selected_fms or mcp value",
+    )?
+    else {
+        return Ok(None);
+    };
     let value = value * 16;
     // (encoded as a multiple of 16, but rounded to the closest 100 ft)
     let value = (value + 8) / 100 * 100;
@@ -269,22 +258,11 @@ fn read_selected<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
 fn read_qnh<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
     reader: &mut Reader<R>,
 ) -> Result<Option<f64>, DekuError> {
-    let status = bool::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(1)),
-    )?;
-    let value = u16::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(12)),
-    )?;
-
-    if !status {
-        if value != 0 {
-            return Err(DekuError::Assertion("Invalid QNH value".into()));
-        } else {
-            return Ok(None);
-        }
-    }
+    let Some(value) =
+        super::read_with_status::<12>(reader, "Invalid QNH value")?
+    else {
+        return Ok(None);
+    };
 
     let baro = value as f64 * 0.1 + 800.;
     // hard-reject: operational barometric

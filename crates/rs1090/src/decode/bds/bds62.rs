@@ -114,7 +114,12 @@ pub struct TargetStateAndStatusInformation {
     ///   - 2-3 = Reserved
     ///
     /// DO-260B compliant systems must transmit subtype=1.
-    #[deku(bits = "2")]
+    // Bit 8 is the SIL supplement. Only the two subtype bits are exposed.
+    #[deku(
+        bits = "3",
+        endian = "big",
+        map = "|v: u8| Ok::<_, DekuError>(v >> 1)"
+    )]
     #[serde(skip)]
     pub subtype: u8,
 
@@ -126,7 +131,6 @@ pub struct TargetStateAndStatusInformation {
     ///
     /// Set to 0 if no valid altitude data available.  
     /// Note: Many aircraft only provide MCP/FCU altitude, not FMS altitude.
-    #[deku(pad_bits_before = "1")]
     #[serde(rename = "source")]
     pub alt_source: AltSource,
 
@@ -339,14 +343,13 @@ pub struct TargetStateAndStatusInformation {
     ///   - 1 = LNAV mode engaged
     ///
     /// Returns None if mode_status = 0.
+    // Bits 55–56 are reserved, leaving LNAV in the high bit.
     #[deku(
-        bits = "1",
-        map = "|val: bool| -> Result<_, DekuError> {
-            if *mode_status {Ok(Some(val))} else {Ok(None)}
-        }"
+        bits = "3",
+        endian = "big",
+        map = "|v: u8| Ok::<_, DekuError>(mode_status.then_some(v & 4 != 0))"
     )]
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[deku(pad_bits_after = "2")]
     pub lnav_mode: Option<bool>,
 }
 
