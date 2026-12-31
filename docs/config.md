@@ -167,19 +167,22 @@ sample_rate = 6e6  # default sample rate
 
 **Gain parameters**:
 
-The Airspy uses a _sensitivity_ gain mode (0–21 steps for Airspy R2, 0–100 as a
-percentage-style value). The default gain is **50**, which is a good middle point:
+The Airspy has 22 _sensitivity_ gain presets (0–21). The `gain` value, from 0 to
+50, is mapped to these presets: 25 selects preset 10. The default gain is **50**,
+which is the maximum:
 
 ```toml
 [[sources]]
 name = "Airspy"
 airspy = { device = 0 }
-gain = 50           # default; lower if you have a strong signal / overloading
+gain = 50           # default and maximum; lower it if the receiver overloads
 ```
 
 !!! note "Maximum gain and overload"
 
-    The maximum sensitivity gain value depends on the firmware version and Airspy model. At high gain the device can saturate near busy airports. Reduce `gain` if you see many CRC errors.
+    Values above 50 have no further effect. At high gain the device can saturate near busy airports. Reduce `gain` if you see many CRC errors.
+
+    The tuner of an Airspy may saturate before its converter: a `clipped` [statistic](output.md#receiver-statistics) of 0 does not prove that the gain is right. Compare the `message_rate` obtained with several gains.
 
 !!! tip "External LNA and bias-tee"
 
@@ -192,6 +195,8 @@ gain = 50           # default; lower if you have a strong signal / overloading
     gain = 30          # lower gain when using an external LNA
     bias_tee = true    # power the LNA through the coax
     ```
+
+    This puts a DC voltage on the antenna connector. It is turned off when jet1090 stops, unless the process is killed.
 
 !!! warning "Per-element gains vs. `gain`"
 

@@ -19,6 +19,20 @@
   is now accepted, within 50 km of the last accepted position. Further
   positions remain rejected, as they may come from GPS spoofing.
 
+### SDR receivers
+
+- After at least 30 seconds of reception, wait for 1 second again before the
+  first attempt to reconnect. The delay used to stay at the value reached after
+  previous failures (up to 30 seconds).
+- Fix the documentation of the Airspy gain: the default value (50) is the
+  maximum, not a middle point.
+- Update `desperado` to 0.7.0. The samples of an Airspy were at half scale: all
+  its levels in dBFS (`rssi`, `noise_floor`, etc.) rise by 6 dB, the SNR is
+  unchanged, and more messages are decoded when the gain is low. Clipped samples
+  and strong signals were hardly ever counted.
+- The bias tee of RTL-SDR and Airspy is turned off when jet1090 stops. It used to
+  stay on.
+
 ### rs1090 in Rust
 
 - In Rust, the deduplication of jet1090 is available to other applications in

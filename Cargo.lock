@@ -1549,9 +1549,9 @@ dependencies = [
 
 [[package]]
 name = "desperado"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6083afcf521a1a181cf477c58e9f0aac50da1981e7ada248705cde5f983ae603"
+checksum = "b2a4ce28b51901ddd1dcc4b2f2ca3f1b209b7fe4a11222d7bb73f169b3b8bd73"
 dependencies = [
  "async-compression",
  "biquad",
@@ -4398,9 +4398,9 @@ dependencies = [
 
 [[package]]
 name = "rs-hackrf"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ff99e740b75d22abb329330de1db89348f2b9fcba16063f3621d2c3f11c3852b"
+checksum = "088404c283db9922d22a030b7ecce2c8949ab1686b29560362ea68eb55b3d38a"
 dependencies = [
  "nusb",
  "thiserror 2.0.21",
@@ -4409,9 +4409,9 @@ dependencies = [
 
 [[package]]
 name = "rs-rtl"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ce58f0e8b63d70c30157ccb33172b0fd0783e19bde2300f3da048d195ed25945"
+checksum = "ce123949ee51fa299fa3940f903b8c1045ae0bf2e51e888d1e356168050bf54c"
 dependencies = [
  "nusb",
  "thiserror 2.0.21",
@@ -4420,9 +4420,9 @@ dependencies = [
 
 [[package]]
 name = "rs-spy"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "643f96ff7c09c3154f5051cef0867e9ebf5e3763d8ace68d5029b7ef0c67c140"
+checksum = "eb090b9c244ae7442ef880f7eb8d11b0d370edc908670f5ebcf1bacab81920cb"
 dependencies = [
  "num-complex",
  "nusb",
