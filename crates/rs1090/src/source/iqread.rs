@@ -97,7 +97,7 @@ where
             };
             let tmsg = TimedMessage {
                 timestamp: system_timestamp,
-                frame: data.msg.to_vec(),
+                frame: data.frame().to_vec(),
                 message: None,
                 metadata: vec![metadata],
                 decode_time: None,
@@ -306,7 +306,7 @@ fn file_message(
     let timestamp = base_timestamp + sample_position as f64 / rate;
     TimedMessage {
         timestamp,
-        frame: data.msg.to_vec(),
+        frame: data.frame().to_vec(),
         message: None,
         metadata: vec![SensorMetadata {
             system_timestamp: timestamp,
@@ -498,8 +498,8 @@ mod tests {
         std::fs::remove_file(path).unwrap();
         assert!(result.is_err());
         let message = rx.recv().await.unwrap();
-        assert_eq!(&message.frame[..7], frame);
-        assert_eq!(message.timestamp, 1000.0 + 21.0 / 6e6);
+        assert_eq!(message.frame, frame);
+        assert_eq!(message.timestamp, 1000.0 + 20.0 / 6e6);
         assert!(rx.recv().await.is_none());
     }
 
@@ -551,8 +551,10 @@ mod tests {
             (62_255_371, "a00017b0c84e4270a80000394537"),
             (62_321_062, "200017b046b9fc"),
         ] {
+            // Positions may differ by half a pulse between detectors
             assert!(
-                seen.contains(&(index, frame.to_owned())),
+                (index - 3..=index + 3)
+                    .any(|index| seen.contains(&(index, frame.to_owned()))),
                 "lost real counterexample {frame} at {index}"
             );
         }

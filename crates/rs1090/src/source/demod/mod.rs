@@ -13,7 +13,8 @@ mod stream_tests;
 /// Mode S message with metadata
 #[derive(Clone, Debug)]
 pub struct ModeSMessage {
-    /// Binary message
+    /// Binary message. Only the first 7 bytes of short messages are meaningful:
+    /// see [`ModeSMessage::frame`]
     pub msg: [u8; 14],
     /// RSSI, in the range [0..1], as a fraction of full-scale power
     pub signal_level: f64,
@@ -21,6 +22,17 @@ pub struct ModeSMessage {
     pub score: i32,
     /// Sample position in buffer where this message was found
     pub sample_position: usize,
+}
+
+impl ModeSMessage {
+    /// The bytes of the message, without what follows a short message (56 bits)
+    pub fn frame(&self) -> &[u8] {
+        if self.msg[0] & 0x80 == 0 {
+            &self.msg[..MODES_SHORT_MSG_BYTES]
+        } else {
+            &self.msg
+        }
+    }
 }
 
 // Shared message length constants

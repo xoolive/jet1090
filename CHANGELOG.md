@@ -21,6 +21,13 @@
 
 ### SDR receivers
 
+- Decode more messages at 6 MS/s (Airspy, HackRF, etc.): 40 to 95% more on
+  recordings. The difference is larger with live receivers, especially at a low
+  gain, where few messages or none were decoded. Pulses are now compared with
+  the gaps next to them, not with a noise level estimated from a fixed value.
+- Merge short messages (DF 0, 4, 5, 11) received by several SDR receivers. Their
+  frames ended with 7 meaningless bytes, and were considered as different. These
+  bytes are also removed from all outputs.
 - After at least 30 seconds of reception, wait for 1 second again before the
   first attempt to reconnect. The delay used to stay at the value reached after
   previous failures (up to 30 seconds).

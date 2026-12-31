@@ -14,9 +14,13 @@
 //! # Signal Processing Pipeline
 //!
 //! ```text
-//! IQ (i16) → Magnitude² (u32) → DC removal → Energy stream (u64)
-//!          → Preamble correlation → Bit decoding → CRC validation
+//! IQ (i16) → sum of 3 samples (matched to a 0.5 µs pulse) → energy
+//!          → preamble pulses against the gaps between them
+//!          → bit decoding → CRC validation
 //! ```
+//!
+//! Decisions only compare energies with each other, never with an absolute
+//! level: messages are decoded the same way whatever the gain of the receiver.
 //!
 //! # References
 //!
@@ -25,7 +29,7 @@
 use super::stats::DemodCounters;
 use super::{
     validate_modes_message, ModeSMessage, MODES_LONG_MSG_BITS,
-    MODES_SHORT_MSG_BITS,
+    MODES_LONG_MSG_BYTES, MODES_SHORT_MSG_BITS, MODES_SHORT_MSG_BYTES,
 };
 
 /// Demodulator configuration
@@ -39,9 +43,9 @@ const SAMPLES_PER_BIT: usize = (SAMPLE_RATE / SYMBOL_RATE) as usize; // 6 sample
 /// Preamble pulse positions in samples @ 6 MS/s
 /// 0.0µs=0, 1.0µs=6, 3.5µs=21, 4.5µs=27
 /// Each pulse is 0.5µs = 3 samples wide
-const PREAMBLE_TAPS_POSITIVE: [usize; 4] = [0, 6, 21, 27];
-/// Gaps (noise suppression) at 0.5µs=3, 1.5µs=9, 4.0µs=24
-const PREAMBLE_TAPS_NEGATIVE: [usize; 3] = [3, 9, 24];
+const PREAMBLE_PULSES: [usize; 4] = [0, 6, 21, 27];
+/// Positions without any pulse in a preamble
+const PREAMBLE_GAPS: [usize; 10] = [3, 9, 12, 15, 18, 24, 30, 33, 36, 39];
 
 /// Preamble length in samples (from start of preamble to start of data)
 /// Data starts at 8.0 µs = 48 samples
@@ -50,214 +54,102 @@ const PREAMBLE_LENGTH_SAMPLES: usize = 48;
 /// Detections closer than one preamble are counted once
 pub const PREAMBLE_SPACING: u64 = PREAMBLE_LENGTH_SAMPLES as u64;
 
-/// Energy window size (samples to sum for energy calculation)
-const ENERGY_WINDOW_SIZE: usize = 3;
+/// Samples in a pulse (0.5 µs)
+const SAMPLES_PER_PULSE: usize = 3;
 
-/// DC blocker coefficient (α ≈ 0.995)
-const DC_ALPHA: f32 = 0.995;
+/// Samples needed after the start of a candidate: the longest message, plus the
+/// search for its exact position
+const LOOKAHEAD: usize = PREAMBLE_LENGTH_SAMPLES
+    + MODES_LONG_MSG_BITS * SAMPLES_PER_BIT
+    + SAMPLES_PER_PULSE
+    - 1;
 
-/// Minimum energy delta for bit decision confidence (increased for better noise rejection)
-const MIN_BIT_ENERGY_DELTA: u64 = 5000;
+/// Minimum ratio between the mean energy of the pulses and that of the gaps
+const MIN_PULSE_RATIO: f32 = 5.;
 
-/// Magnitude buffer with DC removal and energy calculation
-struct MagnitudeProcessor {
-    /// Previous sample for DC blocker
-    prev_input: f32,
-    /// Previous output for DC blocker
-    prev_output: f32,
-    /// Sliding window for energy calculation
-    energy_window: [u64; ENERGY_WINDOW_SIZE],
-    /// Current position in energy window
-    window_pos: usize,
+/// Minimum ratio between the energy of each pulse and the mean of the gaps
+const MIN_WEAKEST_PULSE_RATIO: f32 = 1.5;
+
+/// Energy of the pulse that would start at each sample.
+///
+/// The samples of a pulse are summed before taking the power: they add up in
+/// phase, unlike noise. A carrier offset of 500 kHz only costs 1 dB.
+#[derive(Default)]
+struct PulseFilter {
+    /// Last two samples received
+    previous: [[f32; 2]; SAMPLES_PER_PULSE - 1],
+    received: usize,
 }
 
-impl MagnitudeProcessor {
-    fn new() -> Self {
-        Self {
-            prev_input: 0.0,
-            prev_output: 0.0,
-            energy_window: [0; ENERGY_WINDOW_SIZE],
-            window_pos: 0,
-        }
-    }
-
-    /// Process IQ sample: calculate magnitude², apply DC removal, return
-    /// energy and the raw magnitude² (for signal levels)
-    ///
-    /// # Pipeline
-    /// 1. Magnitude² = I² + Q²
-    /// 2. DC removal: y[n] = x[n] - x[n-1] + α*y[n-1]
-    /// 3. Energy window: E[n] = sum of last 3 magnitude values
-    fn process_sample(&mut self, i: i16, q: i16) -> (u64, f32) {
-        // 1. Calculate magnitude squared (avoid sqrt for performance)
-        let i_f32 = i as f32;
-        let q_f32 = q as f32;
-        let mag_sqr = i_f32 * i_f32 + q_f32 * q_f32;
-
-        // 2. DC removal (IIR high-pass filter)
-        let dc_removed =
-            mag_sqr - self.prev_input + DC_ALPHA * self.prev_output;
-        self.prev_input = mag_sqr;
-        self.prev_output = dc_removed;
-
-        // Ensure non-negative (DC removal can temporarily go negative)
-        let mag_value = dc_removed.max(0.0) as u64;
-
-        // 3. Update sliding energy window
-        self.energy_window[self.window_pos] = mag_value;
-        self.window_pos = (self.window_pos + 1) % ENERGY_WINDOW_SIZE;
-
-        // 4. Return sum of energy window (E[n] = mag[n] + mag[n-1] + mag[n-2])
-        (self.energy_window.iter().sum(), mag_sqr)
-    }
-}
-
-/// Preamble detector using correlation
-struct PreambleDetector {
-    /// Adaptive threshold for preamble detection
-    threshold: u64,
-    /// Running noise floor estimate
-    noise_floor: u64,
-    /// Sample count for noise floor update
-    sample_count: u64,
-}
-
-impl PreambleDetector {
-    fn new() -> Self {
-        Self {
-            threshold: 10_000_000, // Initial threshold (will adapt) - higher for real SDR
-            noise_floor: 100_000,  // Higher initial noise floor estimate
-            sample_count: 0,
-        }
-    }
-
-    /// Check for preamble at current position
-    ///
-    /// Returns correlation score if preamble detected, None otherwise
-    ///
-    /// `offset` is the absolute position of `energy_buffer[0]`, for counting
-    fn detect(
+impl PulseFilter {
+    /// Appends the raw power of the sample, and the energy of the pulse
+    /// starting two samples before.
+    fn push(
         &mut self,
-        energy_buffer: &[u64],
-        pos: usize,
-        offset: u64,
-        counters: &mut DemodCounters,
-    ) -> Option<u64> {
-        // Need at least preamble length available
-        if pos + PREAMBLE_LENGTH_SAMPLES > energy_buffer.len() {
-            return None;
-        }
-
-        // Calculate correlation score
-        // score = sum(positive_taps) - sum(negative_taps)
-        let mut score: i64 = 0;
-
-        for &tap in &PREAMBLE_TAPS_POSITIVE {
-            score += energy_buffer[pos + tap] as i64;
-        }
-
-        for &tap in &PREAMBLE_TAPS_NEGATIVE {
-            score -= energy_buffer[pos + tap] as i64;
-        }
-
-        // Update noise floor estimate (simple running average)
-        self.sample_count += 1;
-        if self.sample_count.is_multiple_of(1000) {
-            let current_energy = energy_buffer[pos];
-            self.noise_floor = (self.noise_floor * 99 + current_energy) / 100;
-            self.threshold = self.noise_floor * 30;
-        }
-
-        // Check if score exceeds threshold
-        if score > 0 && score as u64 > self.threshold {
-            counters.detect(offset + pos as u64);
-            // Require ALL 4 positive taps to be strong (stricter validation)
-            let strong_taps = PREAMBLE_TAPS_POSITIVE
-                .iter()
-                .filter(|&&tap| energy_buffer[pos + tap] > self.noise_floor * 2)
-                .count();
-
-            if strong_taps >= 3 {
-                counters.retain(offset + pos as u64);
-                Some(score as u64)
-            } else {
-                None
-            }
+        [i, q]: [i16; 2],
+        energy: &mut Vec<f32>,
+        power: &mut Vec<f32>,
+    ) {
+        let (i, q) = (f32::from(i), f32::from(q));
+        power.push(i * i + q * q);
+        let [a, b] = self.previous;
+        if self.received == self.previous.len() {
+            let (i, q) = (a[0] + b[0] + i, a[1] + b[1] + q);
+            energy.push(i * i + q * q);
         } else {
-            None
+            self.received += 1;
         }
+        self.previous = [b, [i, q]];
     }
 }
 
-/// Bit decoder for 6 samples per bit
-struct BitDecoder;
-
-impl BitDecoder {
-    /// Decode a single bit from energy samples
-    ///
-    /// # Algorithm
-    /// - Split 6-sample bit window into two halves: [0,1,2] and [3,4,5]
-    /// - E0 = sum(samples[0..3])
-    /// - E1 = sum(samples[3..6])
-    /// - If E0 > E1: bit = 1 (PPM first half)
-    /// - If E1 > E0: bit = 0 (PPM second half)
-    ///
-    /// Returns (bit_value, confidence)
-    fn decode_bit(energy_samples: &[u64]) -> (u8, bool) {
-        debug_assert!(energy_samples.len() >= SAMPLES_PER_BIT);
-
-        // Energy in first half (samples 0, 1, 2)
-        let e0: u64 = energy_samples[0] + energy_samples[1] + energy_samples[2];
-
-        // Energy in second half (samples 3, 4, 5)
-        let e1: u64 = energy_samples[3] + energy_samples[4] + energy_samples[5];
-
-        // Bit decision (PPM: pulse in first half = 1, second half = 0)
-        let bit = if e0 > e1 { 1 } else { 0 };
-
-        // Confidence based on energy difference
-        let delta = e0.abs_diff(e1);
-        let confident = delta > MIN_BIT_ENERGY_DELTA;
-
-        (bit, confident)
+/// Look for a preamble starting at `pos`: four pulses above the gaps.
+///
+/// `offset` is the absolute position of `energy[0]`, for counting.
+fn detect_preamble(
+    energy: &[f32],
+    pos: usize,
+    offset: u64,
+    counters: &mut DemodCounters,
+) -> bool {
+    let Some(window) = energy.get(pos..pos + PREAMBLE_LENGTH_SAMPLES) else {
+        return false;
+    };
+    let pulses = PREAMBLE_PULSES.map(|tap| window[tap]);
+    let gaps = PREAMBLE_GAPS.iter().map(|&tap| window[tap]).sum::<f32>()
+        / PREAMBLE_GAPS.len() as f32;
+    let mean = pulses.iter().sum::<f32>() / pulses.len() as f32;
+    if mean <= MIN_PULSE_RATIO * gaps {
+        return false;
     }
+    counters.detect(offset + pos as u64);
+    if pulses.iter().any(|&p| p <= MIN_WEAKEST_PULSE_RATIO * gaps) {
+        return false;
+    }
+    counters.retain(offset + pos as u64);
+    true
+}
 
-    /// Decode message bits starting from position
-    ///
-    /// Returns (message_bytes, weak_bit_count)
-    fn decode_message(
-        energy_buffer: &[u64],
-        start_pos: usize,
-        num_bits: usize,
-    ) -> Option<(Vec<u8>, usize)> {
-        let num_bytes = num_bits / 8;
-        let mut message = vec![0u8; num_bytes];
-        let mut weak_bit_count = 0;
-
-        for bit_idx in 0..num_bits {
-            let sample_start = start_pos + bit_idx * SAMPLES_PER_BIT;
-
-            // Check buffer bounds
-            if sample_start + SAMPLES_PER_BIT > energy_buffer.len() {
-                return None;
-            }
-
-            let bit_samples =
-                &energy_buffer[sample_start..sample_start + SAMPLES_PER_BIT];
-            let (bit_value, confident) = Self::decode_bit(bit_samples);
-
-            if !confident {
-                weak_bit_count += 1;
-            }
-
-            // Store bit in message
-            let byte_idx = bit_idx / 8;
-            let bit_pos = 7 - (bit_idx % 8); // MSB first
-            message[byte_idx] |= bit_value << bit_pos;
+/// Decode bits from the energy of their two halves: 1 if the pulse is in the
+/// first one, 0 if it is in the second one (PPM).
+///
+/// Returns None if the message is not complete.
+fn decode_bits<const BYTES: usize>(
+    energy: &[f32],
+    start: usize,
+) -> Option<[u8; BYTES]> {
+    let last = start + (BYTES * 8 - 1) * SAMPLES_PER_BIT + SAMPLES_PER_PULSE;
+    if last >= energy.len() {
+        return None;
+    }
+    let mut message = [0; BYTES];
+    for (index, bit) in energy[start..=last].chunks(SAMPLES_PER_BIT).enumerate()
+    {
+        if bit[0] > bit[SAMPLES_PER_PULSE] {
+            message[index / 8] |= 0x80 >> (index % 8);
         }
-
-        Some((message, weak_bit_count))
     }
+    Some(message)
 }
 
 /// Demodulate IQ samples at 6 MS/s and extract Mode S messages
@@ -284,33 +176,23 @@ pub fn demodulate6000_counted(
     offset: u64,
     counters: &mut DemodCounters,
 ) -> Vec<ModeSMessage> {
-    let mut processor = MagnitudeProcessor::new();
-    let (energy_buffer, power): (Vec<_>, Vec<_>) = iq_samples
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| processor.process_sample(pair[0], pair[1]))
-        .unzip();
-    scan_energy(
-        &energy_buffer,
-        &power,
-        &mut PreambleDetector::new(),
-        &mut 0,
-        true,
-        offset,
-        counters,
-    )
+    let mut filter = PulseFilter::default();
+    let mut energy = Vec::with_capacity(iq_samples.len() / 2);
+    let mut power = Vec::with_capacity(iq_samples.len() / 2);
+    for &sample in iq_samples.as_chunks::<2>().0 {
+        filter.push(sample, &mut energy, &mut power);
+    }
+    scan_energy(&energy, &power, &mut 0, true, offset, counters)
 }
 
 /// Continuous filtering/detection with bounded undecided lookahead. Each raw
-/// sample and candidate position is processed once; thresholds and validation
+/// sample and candidate position is processed once; detection and validation
 /// are the same as the one-shot decoder.
 #[cfg(any(feature = "sdr", test))]
 pub(crate) struct Demodulator6000 {
-    processor: MagnitudeProcessor,
-    detector: PreambleDetector,
-    energy: Vec<u64>,
-    /// Raw magnitude², aligned with `energy`
+    filter: PulseFilter,
+    energy: Vec<f32>,
+    /// Raw magnitude², from the same sample as `energy` (two more values)
     power: Vec<f32>,
     cursor: usize,
     sample_offset: u64,
@@ -321,8 +203,7 @@ pub(crate) struct Demodulator6000 {
 impl Default for Demodulator6000 {
     fn default() -> Self {
         Self {
-            processor: MagnitudeProcessor::new(),
-            detector: PreambleDetector::new(),
+            filter: PulseFilter::default(),
             energy: Vec::new(),
             power: Vec::new(),
             cursor: 0,
@@ -335,11 +216,8 @@ impl Default for Demodulator6000 {
 #[cfg(any(feature = "sdr", test))]
 impl Demodulator6000 {
     pub(crate) fn push(&mut self, iq: &[[i16; 2]]) -> Vec<(u64, ModeSMessage)> {
-        for pair in iq {
-            let (energy, power) =
-                self.processor.process_sample(pair[0], pair[1]);
-            self.energy.push(energy);
-            self.power.push(power);
+        for &sample in iq {
+            self.filter.push(sample, &mut self.energy, &mut self.power);
         }
         self.scan(false)
     }
@@ -354,7 +232,6 @@ impl Demodulator6000 {
         let messages = scan_energy(
             &self.energy,
             &self.power,
-            &mut self.detector,
             &mut self.cursor,
             final_input,
             self.sample_offset,
@@ -365,16 +242,13 @@ impl Demodulator6000 {
             (self.sample_offset + message.sample_position as u64, message)
         })
         .collect();
-        let consumed = self.cursor;
+        // The last message ends with the samples, after the last energy
+        let consumed = self.cursor.min(self.energy.len());
         self.energy.drain(..consumed);
         self.power.drain(..consumed);
         self.sample_offset += consumed as u64;
-        self.cursor -= consumed;
-        debug_assert!(
-            self.energy.len()
-                < PREAMBLE_LENGTH_SAMPLES
-                    + MODES_LONG_MSG_BITS * SAMPLES_PER_BIT
-        );
+        self.cursor = 0;
+        debug_assert!(self.energy.len() < LOOKAHEAD);
         messages
     }
 }
@@ -388,9 +262,8 @@ fn signal_level(power: &[f32], start: usize, bits: usize) -> f64 {
 }
 
 fn scan_energy(
-    energy_buffer: &[u64],
+    energy: &[f32],
     power: &[f32],
-    detector: &mut PreambleDetector,
     cursor: &mut usize,
     final_input: bool,
     offset: u64,
@@ -398,120 +271,62 @@ fn scan_energy(
 ) -> Vec<ModeSMessage> {
     let mut results = Vec::new();
     let mut pos = *cursor;
-    while pos < energy_buffer.len() {
-        // Defer the entire decision, including noise-floor updates and short
-        // validation, until both existing short/long alternatives are available.
-        // EOF uses the original scanner's actual-sample bounds instead.
-        if !final_input
-            && energy_buffer.len() - pos
-                < PREAMBLE_LENGTH_SAMPLES
-                    + MODES_LONG_MSG_BITS * SAMPLES_PER_BIT
-        {
+    while pos < energy.len() {
+        // Defer the decision until both existing short/long alternatives are
+        // available. EOF uses the actual-sample bounds instead.
+        if !final_input && energy.len() - pos < LOOKAHEAD {
             break;
         }
-        if let Some(_correlation_score) =
-            detector.detect(energy_buffer, pos, offset, counters)
-        {
-            // Found preamble! Try to decode message
-            let msg_start = pos + PREAMBLE_LENGTH_SAMPLES;
-
-            // Try short message (56 bits = 7 bytes)
-            if let Some((msg, _weak_bits)) = BitDecoder::decode_message(
-                energy_buffer,
-                msg_start,
-                MODES_SHORT_MSG_BITS,
-            ) {
-                // Reject all-zero messages (noise)
-                if msg.iter().all(|&b| b == 0x00) {
-                    pos += SAMPLES_PER_BIT;
-                    continue;
-                }
-
-                // Validate with shared validation function
-                let score = validate_modes_message(&msg);
-                if score >= 0 {
-                    let signal_level =
-                        signal_level(power, msg_start, MODES_SHORT_MSG_BITS);
-
-                    // Convert Vec<u8> to [u8; 14] (pad with zeros for short messages)
-                    let mut msg_array = [0u8; 14];
-                    msg_array[..msg.len()].copy_from_slice(&msg);
-
-                    results.push(ModeSMessage {
-                        msg: msg_array,
-                        signal_level,
-                        score,
-                        sample_position: pos,
-                    });
-
-                    // Skip ahead to avoid re-detecting same message
-                    pos += PREAMBLE_LENGTH_SAMPLES
-                        + MODES_SHORT_MSG_BITS * SAMPLES_PER_BIT;
-                    continue;
-                }
-            }
-
-            // Try long message (112 bits = 14 bytes)
-            if let Some((msg, _weak_bits)) = BitDecoder::decode_message(
-                energy_buffer,
-                msg_start,
-                MODES_LONG_MSG_BITS,
-            ) {
-                // Reject all-zero messages (noise)
-                if msg.iter().all(|&b| b == 0x00) {
-                    pos += SAMPLES_PER_BIT;
-                    continue;
-                }
-
-                // Validate with shared validation function
-                let score = validate_modes_message(&msg);
-                if score >= 0 {
-                    let signal_level =
-                        signal_level(power, msg_start, MODES_LONG_MSG_BITS);
-
-                    // Convert Vec<u8> to [u8; 14]
-                    let mut msg_array = [0u8; 14];
-                    msg_array.copy_from_slice(&msg);
-
-                    results.push(ModeSMessage {
-                        msg: msg_array,
-                        signal_level,
-                        score,
-                        sample_position: pos,
-                    });
-
-                    // Skip ahead to avoid re-detecting same message
-                    pos += PREAMBLE_LENGTH_SAMPLES
-                        + MODES_LONG_MSG_BITS * SAMPLES_PER_BIT;
-                    continue;
-                }
-            }
-
-            // A failed cue may precede a genuine preamble by only one sample.
-            // Try the adjacent phase rather than skipping an entire bit; the
-            // same detector thresholds and CRC/DF checks still apply.
+        // A failed cue may precede a genuine preamble by only one sample: try
+        // all positions, the CRC/DF checks tell which one is right.
+        if !detect_preamble(energy, pos, offset, counters) {
             pos += 1;
-        } else {
-            pos += 1;
+            continue;
         }
+        let start = pos + PREAMBLE_LENGTH_SAMPLES;
+        let Some(short) = decode_bits::<MODES_SHORT_MSG_BYTES>(energy, start)
+        else {
+            pos += 1;
+            continue;
+        };
+        // Short messages are padded with zeros
+        let mut msg = [0; MODES_LONG_MSG_BYTES];
+        let (score, bits) = if short[0] & 0x80 == 0 {
+            msg[..MODES_SHORT_MSG_BYTES].copy_from_slice(&short);
+            (validate_modes_message(&short), MODES_SHORT_MSG_BITS)
+        } else if let Some(long) = decode_bits(energy, start) {
+            msg = long;
+            (validate_modes_message(&msg), MODES_LONG_MSG_BITS)
+        } else {
+            (-2, MODES_LONG_MSG_BITS)
+        };
+        if score < 0 {
+            pos += 1;
+            continue;
+        }
+        // Strong pulses are detected before they are complete: the message
+        // starts where they are the strongest
+        let pulses = |pos: usize| -> f32 {
+            let energy = |tap| energy.get(pos + tap).copied().unwrap_or(0.);
+            PREAMBLE_PULSES.into_iter().map(energy).sum()
+        };
+        let length = PREAMBLE_LENGTH_SAMPLES + bits * SAMPLES_PER_BIT;
+        for _ in 1..SAMPLES_PER_PULSE {
+            if pos + length < power.len() && pulses(pos + 1) > pulses(pos) {
+                pos += 1;
+            }
+        }
+        let start = pos + PREAMBLE_LENGTH_SAMPLES;
+        results.push(ModeSMessage {
+            msg,
+            signal_level: signal_level(power, start, bits),
+            score,
+            sample_position: pos,
+        });
+        // Skip ahead to avoid re-detecting same message
+        pos += length;
     }
 
     *cursor = pos;
     results
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn noise_counter_does_not_wrap_after_32_bit_sample_counts() {
-        let mut detector = PreambleDetector::new();
-        detector.sample_count = u32::MAX as u64;
-        let mut counters = DemodCounters::new(PREAMBLE_SPACING);
-        assert!(detector
-            .detect(&[0; PREAMBLE_LENGTH_SAMPLES], 0, 0, &mut counters)
-            .is_none());
-        assert_eq!(detector.sample_count, u32::MAX as u64 + 1);
-    }
 }
