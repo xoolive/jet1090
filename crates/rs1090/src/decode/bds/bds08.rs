@@ -350,18 +350,19 @@ const CHAR_LOOKUP: &[u8; 64] =
 pub fn callsign_read<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
     reader: &mut Reader<R>,
 ) -> Result<String, DekuError> {
-    let mut chars = vec![];
-    for _ in 1..=8 {
-        let c = u8::from_reader_with_ctx(reader, deku::ctx::BitSize(6))?;
-        trace!("Reading letter {}", CHAR_LOOKUP[c as usize] as char);
-        if c != 32 {
-            chars.push(c);
+    let bits = u64::from_reader_with_ctx(
+        reader,
+        (deku::ctx::Endian::Big, deku::ctx::BitSize(48)),
+    )?;
+    let mut encoded = String::new();
+    for index in (0..8).rev() {
+        let code = ((bits >> (index * 6)) & 0x3f) as usize;
+        let letter = CHAR_LOOKUP[code] as char;
+        trace!("Reading letter {}", letter);
+        if code != 32 {
+            encoded.push(letter);
         }
     }
-    let encoded = chars
-        .into_iter()
-        .map(|b| CHAR_LOOKUP[b as usize] as char)
-        .collect::<String>();
 
     debug!("Reading callsign {}", encoded);
     Ok(encoded)

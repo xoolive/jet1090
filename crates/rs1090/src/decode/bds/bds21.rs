@@ -116,30 +116,37 @@ fn is_dash_placeholder(c: u8) -> bool {
     c == 0 || c == 32 || c == 45
 }
 
+fn read_registration<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
+    reader: &mut Reader<R>,
+    count: usize,
+) -> Result<String, DekuError> {
+    let bits = u64::from_reader_with_ctx(
+        reader,
+        (deku::ctx::Endian::Big, deku::ctx::BitSize(count * 6)),
+    )?;
+    let mut encoded = String::new();
+    for index in (0..count).rev() {
+        let code = ((bits >> (index * 6)) & 0x3f) as u8;
+        let letter = CHAR_LOOKUP[code as usize] as char;
+        trace!("Reading letter {}", letter);
+        // Strip national-dash placeholders (space / null / 45) so the decoded
+        // string is the dash-less registration (e.g. "B 2487", "B\x002487"
+        // and "B-2487" all decode to "B2487"). Downstream callers can re-insert
+        // the dash from the icao24 range (see patterns.json).
+        if !is_dash_placeholder(code) {
+            encoded.push(letter);
+        }
+    }
+    Ok(encoded)
+}
+
 pub fn aircraft_registration_read<
     R: deku::no_std_io::Read + deku::no_std_io::Seek,
 >(
     reader: &mut Reader<R>,
     status: bool,
 ) -> Result<Option<String>, DekuError> {
-    let mut chars = vec![];
-    for _ in 0..=6 {
-        let c = u8::from_reader_with_ctx(reader, deku::ctx::BitSize(6))?;
-        trace!("Reading letter {}", CHAR_LOOKUP[c as usize] as char);
-        // Strip national-dash placeholders (space / null / 45) so the decoded
-        // string is the dash-less registration (e.g. "B 2487", "B\x002487"
-        // and "B-2487" all decode to "B2487"). Downstream callers can re-insert
-        // the dash from the icao24 range (see patterns.json).
-        if !is_dash_placeholder(c) {
-            chars.push(c);
-        }
-    }
-
-    let all_zeros = chars.is_empty();
-    let encoded = chars
-        .into_iter()
-        .map(|b| CHAR_LOOKUP[b as usize] as char)
-        .collect::<String>();
+    let encoded = read_registration(reader, 7)?;
     debug!("Decoded registration: {}", encoded);
 
     if status {
@@ -159,7 +166,7 @@ pub fn aircraft_registration_read<
             ));
         }
         Ok(Some(encoded))
-    } else if all_zeros {
+    } else if encoded.is_empty() {
         Ok(None)
     } else {
         Err(DekuError::Assertion(
@@ -177,29 +184,15 @@ pub fn airline_registration_read<
     reader: &mut Reader<R>,
     status: bool,
 ) -> Result<Option<String>, DekuError> {
-    let mut chars = vec![];
-    for _ in 0..2 {
-        let c = u8::from_reader_with_ctx(reader, deku::ctx::BitSize(6))?;
-        trace!("Reading letter {}", CHAR_LOOKUP[c as usize] as char);
-        if !is_dash_placeholder(c) {
-            chars.push(c);
-        }
-    }
-    let all_zeros = chars.is_empty();
-    let encoded = chars
-        .into_iter()
-        .map(|b| CHAR_LOOKUP[b as usize] as char)
-        .collect::<String>();
-
+    let encoded = read_registration(reader, 2)?;
     if status {
-        // Ok((inside_rest, Some(encoded)))
         Err(DekuError::Assertion(
             format!(
                 "Most transponders don't implement this field. (value = {encoded})"
             )
             .into(),
         ))
-    } else if all_zeros {
+    } else if encoded.is_empty() {
         Ok(None)
     } else {
         Err(DekuError::Assertion(
