@@ -39,7 +39,7 @@ use tracing::debug;
  */
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, DekuRead, Clone)]
-#[deku(id_type = "u8", bits = "5", ctx = "crc: u32")]
+#[deku(id_type = "u8", id_endian = "big", bits = "5", ctx = "crc: u32")]
 #[serde(tag = "df")]
 pub enum DF {
     /// DF=0: Short Air-Air Surveillance (3.1.2.8.2)
@@ -47,31 +47,31 @@ pub enum DF {
     #[serde(rename = "0")]
     ShortAirAirSurveillance {
         /// Vertical status
-        #[deku(bits = "1")]
+        #[deku(bits = "1", endian = "big")]
         #[serde(skip, default = "u8::default")]
         vs: u8,
         /// CC:
-        #[deku(bits = "1")]
+        #[deku(bits = "1", endian = "big")]
         #[serde(skip, default = "u8::default")]
         cc: u8,
         /// unused
-        #[deku(bits = "1")]
+        #[deku(bits = "1", endian = "big")]
         #[serde(skip, default = "u8::default")]
         unused: u8,
         /// Sensitivity level, ACAS
-        #[deku(bits = "3")]
+        #[deku(bits = "3", endian = "big")]
         #[serde(skip, default = "u8::default")]
         sl: u8,
         /// Spare
-        #[deku(bits = "2")]
+        #[deku(bits = "2", endian = "big")]
         #[serde(skip, default = "u8::default")]
         unused1: u8,
         /// Reply information
-        #[deku(bits = "4")]
+        #[deku(bits = "4", endian = "big")]
         #[serde(skip, default = "u8::default")]
         ri: u8,
         /// unused
-        #[deku(bits = "2")]
+        #[deku(bits = "2", endian = "big")]
         #[serde(skip, default = "u8::default")]
         unused2: u8,
         /// Altitude code on 13 bits
@@ -156,19 +156,19 @@ pub enum DF {
     #[serde(rename = "16")]
     /// Long Air-Air Surveillance, Downlink Format 16 (3.1.2.8.3)
     LongAirAirSurveillance {
-        #[deku(bits = "1")]
+        #[deku(bits = "1", endian = "big")]
         /// Vertical Status (airborne: 0, onground: 1)
         vs: u8,
-        #[deku(bits = "2")]
+        #[deku(bits = "2", endian = "big")]
         #[serde(skip, default = "u8::default")]
         reserved1: u8,
-        #[deku(bits = "3")]
+        #[deku(bits = "3", endian = "big")]
         /// Sensitivity Level (inoperative: 0)
         sl: u8,
-        #[deku(bits = "2")]
+        #[deku(bits = "2", endian = "big")]
         #[serde(skip, default = "u8::default")]
         reserved2: u8,
-        #[deku(bits = "4")]
+        #[deku(bits = "4", endian = "big")]
         /// Reply information
         ///
         /// - 0000: No operating ACAS
@@ -176,7 +176,7 @@ pub enum DF {
         /// - 0011: ACAS with vertical-only resolution capability
         /// - 0111: ACAS with vertical and horizontal resolution capability
         ri: u8,
-        #[deku(bits = "2")]
+        #[deku(bits = "2", endian = "big")]
         #[serde(skip, default = "u8::default")]
         reserved3: u8,
         /// Altitude code on 13 bits
@@ -216,7 +216,7 @@ pub enum DF {
     #[deku(id = "19")]
     ExtendedSquitterMilitary {
         /// Reserved
-        #[deku(bits = "3")]
+        #[deku(bits = "3", endian = "big")]
         af: u8,
     },
 
@@ -1062,7 +1062,7 @@ impl AC13Field {
     Debug, PartialEq, Serialize, Deserialize, DekuRead, Copy, Clone, Default,
 )]
 #[repr(u8)]
-#[deku(id_type = "u8", bits = "3")]
+#[deku(id_type = "u8", id_endian = "big", bits = "3")]
 #[allow(non_camel_case_types)]
 pub enum Capability {
     /// Level 1 transponder (surveillance only), and either airborne or on the ground
@@ -1108,7 +1108,7 @@ impl fmt::Display for Capability {
     Debug, PartialEq, Serialize, Deserialize, DekuRead, Copy, Clone, Default,
 )]
 #[repr(u8)]
-#[deku(id_type = "u8", bits = "3")]
+#[deku(id_type = "u8", id_endian = "big", bits = "3")]
 #[serde(rename_all = "snake_case")]
 pub enum FlightStatus {
     #[default]
@@ -1145,7 +1145,7 @@ impl fmt::Display for FlightStatus {
     Debug, PartialEq, Eq, Serialize, Deserialize, DekuRead, Copy, Clone, Default,
 )]
 #[repr(u8)]
-#[deku(id_type = "u8", bits = "5")]
+#[deku(id_type = "u8", id_endian = "big", bits = "5")]
 pub enum DownlinkRequest {
     #[default]
     None = 0b00000,
@@ -1161,7 +1161,7 @@ pub enum DownlinkRequest {
     Debug, PartialEq, Eq, Serialize, Deserialize, DekuRead, Copy, Clone, Default,
 )]
 pub struct UtilityMessage {
-    #[deku(bits = "4")]
+    #[deku(bits = "4", endian = "big")]
     pub iis: u8,
     pub ids: UtilityMessageType,
 }
@@ -1170,7 +1170,7 @@ pub struct UtilityMessage {
     Debug, PartialEq, Eq, Serialize, Deserialize, DekuRead, Copy, Clone, Default,
 )]
 #[repr(u8)]
-#[deku(id_type = "u8", bits = "2")]
+#[deku(id_type = "u8", id_endian = "big", bits = "2")]
 pub enum UtilityMessageType {
     #[default]
     NoInformation = 0b00,
@@ -1341,7 +1341,7 @@ impl fmt::Display for ControlField {
 
 /// The control field type in TIS-B messages (DF=18)
 #[derive(Debug, PartialEq, Serialize, Deserialize, DekuRead, Clone)]
-#[deku(id_type = "u8", bits = "3")]
+#[deku(id_type = "u8", id_endian = "big", bits = "3")]
 #[allow(non_camel_case_types)]
 pub enum ControlFieldType {
     /// ADS-B Message from a non-transponder device
@@ -1417,7 +1417,7 @@ impl fmt::Display for ControlFieldType {
     Debug, PartialEq, Eq, Serialize, Deserialize, DekuRead, Copy, Clone, Default,
 )]
 #[repr(u8)]
-#[deku(id_type = "u8", bits = "1")]
+#[deku(id_type = "u8", id_endian = "big", bits = "1")]
 pub enum KE {
     #[default]
     DownlinkELMTx = 0,

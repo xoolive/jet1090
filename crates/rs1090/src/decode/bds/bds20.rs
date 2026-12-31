@@ -80,6 +80,10 @@ pub struct AircraftIdentification {
     pub callsign: Option<String>,
 }
 
+impl AircraftIdentification {
+    const CODE: u8 = 0x20;
+}
+
 fn callsign_read<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
     reader: &mut Reader<R>,
 ) -> Result<Option<String>, DekuError> {
@@ -99,7 +103,7 @@ fn deserialize_callsign<'de, D: serde::Deserializer<'de>>(
 }
 
 fn fail_if_not20(value: u8) -> Result<u8, DekuError> {
-    if value == 0x20 {
+    if value == AircraftIdentification::CODE {
         Ok(value)
     } else {
         Err(DekuError::Assertion(

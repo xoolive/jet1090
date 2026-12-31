@@ -92,7 +92,7 @@ use std::fmt;
  */
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, DekuRead, Copy, Clone)]
-#[deku(id_type = "u8", bits = "3")]
+#[deku(id_type = "u8", id_endian = "big", bits = "3")]
 #[serde(untagged)]
 pub enum AircraftOperationStatus {
     #[deku(id = "0")]
@@ -143,6 +143,7 @@ impl fmt::Display for OperationStatusAirborne {
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, DekuRead, Copy, Clone)]
+#[deku(endian = "big")]
 pub struct CapabilityClassAirborne {
     #[deku(bits = "2", assert_eq = "0")]
     #[serde(skip, default = "u8::default")]
@@ -225,7 +226,7 @@ pub struct OperationStatusSurface {
     pub capability_class: CapabilityClassSurface,
 
     /// The capacity class L/W codes
-    #[deku(bits = "4")]
+    #[deku(bits = "4", endian = "big")]
     #[serde(skip, default = "u8::default")]
     pub lw_codes: u8,
 
@@ -252,6 +253,7 @@ impl fmt::Display for OperationStatusSurface {
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, DekuRead, Copy, Clone)]
+#[deku(endian = "big")]
 pub struct CapabilityClassSurface {
     #[deku(bits = "2", assert_eq = "0")]
     #[serde(skip, default = "u8::default")]
@@ -309,6 +311,7 @@ impl fmt::Display for CapabilityClassSurface {
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, DekuRead, Copy, Clone)]
+#[deku(endian = "big")]
 pub struct OperationalMode {
     #[deku(bits = "2", assert_eq = "0")]
     #[serde(skip, default = "u8::default")]
@@ -371,7 +374,7 @@ impl fmt::Display for OperationalMode {
 /// around 2008 (DO-260A), and version 2 around 2012 (DO-260B). Version 3 is
 /// currently being developed.
 #[derive(Debug, PartialEq, Deserialize, DekuRead, Copy, Clone)]
-#[deku(id_type = "u8", bits = "3")]
+#[deku(id_type = "u8", id_endian = "big", bits = "3")]
 #[serde(tag = "version")]
 pub enum ADSBVersionAirborne {
     #[deku(id = "0")]
@@ -513,6 +516,7 @@ impl fmt::Display for ADSBVersionAirborne {
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, DekuRead, Copy, Clone)]
+#[deku(endian = "big")]
 pub struct AirborneV1 {
     #[deku(bits = "1")]
     #[serde(rename = "NICs")]
@@ -547,6 +551,7 @@ pub struct AirborneV1 {
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, DekuRead, Copy, Clone)]
+#[deku(endian = "big")]
 pub struct AirborneV2 {
     #[deku(bits = "1")]
     #[serde(rename = "NICa")]
@@ -595,7 +600,7 @@ pub struct AirborneV2 {
 /// Version 1 was introduced around 2008 (DO-260A), and version 2 around 2012 (DO-260B).
 /// Version 3 is currently being developed.
 #[derive(Debug, PartialEq, Deserialize, DekuRead, Copy, Clone)]
-#[deku(id_type = "u8", bits = "3")]
+#[deku(id_type = "u8", id_endian = "big", bits = "3")]
 #[serde(tag = "version")]
 pub enum ADSBVersionSurface {
     #[deku(id = "0")]
@@ -729,6 +734,7 @@ impl fmt::Display for ADSBVersionSurface {
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, DekuRead, Copy, Clone)]
+#[deku(endian = "big")]
 pub struct SurfaceV1 {
     #[deku(bits = "1")]
     #[serde(rename = "NICs")]
@@ -758,6 +764,7 @@ pub struct SurfaceV1 {
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, DekuRead, Copy, Clone)]
+#[deku(endian = "big")]
 pub struct SurfaceV2 {
     #[deku(bits = "1")]
     #[serde(rename = "NICa")]

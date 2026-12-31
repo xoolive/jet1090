@@ -58,7 +58,7 @@ pub struct AircraftIdentification {
     /// Aircraft/Vehicle Category (bits 6-8): Per ICAO Doc 9871 Table A-2-8  
     /// 3-bit field combined with TC to determine the emitter category.  
     /// See [`emitter_category`] for the complete category mapping.
-    #[deku(bits = "3")]
+    #[deku(bits = "3", endian = "big")]
     #[serde(skip)]
     pub ca: u8,
 

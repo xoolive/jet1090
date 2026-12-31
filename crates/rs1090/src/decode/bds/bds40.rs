@@ -104,12 +104,12 @@ pub struct SelectedVerticalIntention {
             Err(DekuError::Assertion(\"Reserved bits must be 0\".into()))
         }
     }")]
-    #[deku(bits = 8)]
+    #[deku(bits = 8, endian = "big")]
     /// Reserved (bits 40-47): Per ICAO Doc 9871 Note 5  
     /// Must be all zeros. Assertion fails if non-zero.
     pub reserved: u8,
 
-    #[deku(bits = 1)]
+    #[deku(bits = 1, endian = "big")]
     #[serde(skip)]
     /// MCP/FCU Mode Status (bit 48): Per ICAO Doc 9871 Table A-2-64 Note 6  
     /// Indicates if mode bits (49-51) are populated:
@@ -117,17 +117,17 @@ pub struct SelectedVerticalIntention {
     ///   - true (1): Mode information deliberately provided
     pub mcp_status: bool,
 
-    #[deku(bits = 1)]
+    #[deku(bits = 1, endian = "big")]
     #[serde(skip)]
     /// VNAV Mode (bit 49): 0=not active, 1=active
     pub vnav_mode: bool,
 
-    #[deku(bits = 1)]
+    #[deku(bits = 1, endian = "big")]
     #[serde(skip)]
     /// Altitude Hold Mode (bit 50): 0=not active, 1=active
     pub alt_hold_mode: bool,
 
-    #[deku(bits = 1)]
+    #[deku(bits = 1, endian = "big")]
     #[serde(skip)]
     /// Approach Mode (bit 51): 0=not active, 1=active
     pub approach_mode: bool,
@@ -137,12 +137,12 @@ pub struct SelectedVerticalIntention {
             Err(DekuError::Assertion(\"Reserved bits must be 0\".into()))
         }
     }")]
-    #[deku(bits = 2)]
+    #[deku(bits = 2, endian = "big")]
     #[serde(skip)]
     /// Reserved (bits 52-53): Must be all zeros
     pub reserved1: u8,
 
-    #[deku(bits = 1)]
+    #[deku(bits = 1, endian = "big")]
     #[serde(skip)]
     /// Target Altitude Source Status (bit 54): Per ICAO Doc 9871 Table A-2-64  
     /// Indicates if source bits (55-56) are populated:
@@ -164,7 +164,7 @@ pub struct SelectedVerticalIntention {
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, DekuRead, Clone)]
-#[deku(id_type = "u8", bits = "2")]
+#[deku(id_type = "u8", id_endian = "big", bits = "2")]
 pub enum TargetSource {
     #[deku(id = "0")]
     Unknown,

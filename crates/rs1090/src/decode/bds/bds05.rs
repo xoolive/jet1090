@@ -58,6 +58,7 @@ pub struct AirbornePosition {
 
     #[deku(
         bits = "1",
+        endian = "big",
         map = "|v| -> Result<_, DekuError> {
             if tc < 19 { Ok(Some(v)) } else { Ok(None) }
         }"
@@ -88,7 +89,7 @@ pub struct AirbornePosition {
     ///   - TC 20-22: GNSS height (HAE - Height Above Ellipsoid)
     pub source: Source,
 
-    #[deku(bits = "1")]
+    #[deku(bits = "1", endian = "big")]
     /// Time Synchronization (bit 21): Per ICAO Doc 9871 §A.2.3.2.2.  
     /// Indicates whether time of applicability is synchronized with UTC time.
     ///   - false (T=0): Time not synchronized to UTC
@@ -238,7 +239,7 @@ impl fmt::Display for AirbornePosition {
     Debug, PartialEq, Eq, Serialize, Deserialize, DekuRead, Copy, Clone, Default,
 )]
 #[repr(u8)]
-#[deku(id_type = "u8", bits = "2")]
+#[deku(id_type = "u8", id_endian = "big", bits = "2")]
 /// Surveillance Status (bits 6-7): Indicates emergency/alert conditions.  
 /// Per ICAO Doc 9871 Table A-2-6:
 ///   - 0 = No condition

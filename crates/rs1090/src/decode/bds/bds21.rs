@@ -65,6 +65,7 @@ use crate::data::patterns::PATTERNS;
     Debug, PartialEq, Serialize, Deserialize, DekuRead, Clone, Default,
 )]
 #[serde(tag = "bds", rename = "21")]
+#[deku(endian = "big")]
 pub struct AircraftAndAirlineRegistrationMarkings {
     #[deku(bits = "1")]
     #[serde(skip)]

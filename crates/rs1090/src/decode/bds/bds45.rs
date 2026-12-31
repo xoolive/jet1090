@@ -121,7 +121,7 @@ pub struct MeteorologicalHazardReport {
     /// Returns None if status bit (bit 39) is 0.
     pub radio_height: Option<u32>,
 
-    #[deku(bits = "5", map = "fail_if_not_zero")]
+    #[deku(bits = "5", endian = "big", map = "fail_if_not_zero")]
     #[serde(skip)]
     /// Reserved (bits 52-56): Must be all zeros
     pub reserved: u8,

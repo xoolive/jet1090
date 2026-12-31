@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
     Debug, PartialEq, Serialize, Deserialize, DekuRead, Copy, Clone, Default,
 )]
 #[serde(tag = "bds", rename = "19")]
+#[deku(endian = "big")]
 pub struct GICBCapabilityReportPart2 {
     #[deku(bits = "1", map = "fail_if_true")]
     #[serde(skip_serializing_if = "is_false")]

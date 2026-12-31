@@ -61,7 +61,7 @@ pub struct SurfacePosition {
     /// Minimum update rate: once per 1.3s
     pub groundspeed: Option<f64>,
 
-    #[deku(bits = "1")] // bit 13
+    #[deku(bits = "1", endian = "big")] // bit 13
     #[serde(skip)]
     /// Ground Track Status (bit 13): Per ICAO Doc 9871 §A.2.3.3.2.1
     ///
@@ -74,6 +74,7 @@ pub struct SurfacePosition {
 
     #[deku(
         bits = "7",
+        endian = "big",
         map = "|value: u8| -> Result<_, DekuError> {
             if *track_status {
                 Ok(Some(value as f64 * 360. / 128.))
@@ -98,7 +99,7 @@ pub struct SurfacePosition {
     pub track: Option<f64>,
 
     // Time synchronization flag
-    #[deku(bits = "1")]
+    #[deku(bits = "1", endian = "big")]
     #[serde(skip)]
     /// Time Synchronization (bit 21): Per ICAO Doc 9871 §A.2.3.3.4
     ///
@@ -207,7 +208,7 @@ fn read_groundspeed<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
 
 #[derive(Debug, PartialEq, DekuRead, Copy, Clone)]
 #[repr(u8)]
-#[deku(id_type = "u8", bits = "1")]
+#[deku(id_type = "u8", id_endian = "big", bits = "1")]
 pub enum StatusForGroundTrack {
     Invalid = 0,
     Valid = 1,

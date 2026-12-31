@@ -69,18 +69,19 @@ use crate::decode::{AC13Field, ICAO};
 #[derive(Debug, PartialEq, Serialize, Deserialize, DekuRead, Clone)]
 #[serde(tag = "bds", rename = "30")]
 pub struct ACASResolutionAdvisory {
-    #[deku(bits = "8", map = "fail_if_not30")]
+    #[deku(bits = "8", endian = "big", map = "fail_if_not30")]
     #[serde(skip)]
     /// The first eight bits indicate the BDS code 0011 0000 (3,0 in hexadecimal).
     pub bds: u8,
 
-    #[deku(bits = "1")]
+    #[deku(bits = "1", endian = "big")]
     /// Active resolution advisories.
     /// False if no RA or multiple thread/different directions.
     pub issued_ra: bool,
 
     #[deku(
         bits = "1",
+        endian = "big",
         map = "|v: bool| -> Result<_, DekuError> {
             if *issued_ra { Ok(Some(v)) } else { Ok(None) }
         }"
@@ -91,6 +92,7 @@ pub struct ACASResolutionAdvisory {
 
     #[deku(
         bits = "1",
+        endian = "big",
         map = "|v: bool| -> Result<_, DekuError> {
             if *issued_ra { Ok(Some(v)) } else { Ok(None) }
         }"
@@ -101,6 +103,7 @@ pub struct ACASResolutionAdvisory {
 
     #[deku(
         bits = "1",
+        endian = "big",
         map = "|v: bool| -> Result<_, DekuError> {
             if *issued_ra { Ok(Some(v)) } else { Ok(None) }
         }"
@@ -111,6 +114,7 @@ pub struct ACASResolutionAdvisory {
 
     #[deku(
         bits = "1",
+        endian = "big",
         map = "|v: bool| -> Result<_, DekuError> {
             if *issued_ra { Ok(Some(v)) } else { Ok(None) }
         }"
@@ -121,6 +125,7 @@ pub struct ACASResolutionAdvisory {
 
     #[deku(
         bits = "1",
+        endian = "big",
         map = "|v: bool| -> Result<_, DekuError> {
             if *issued_ra { Ok(Some(v)) } else { Ok(None) }
         }"
@@ -131,6 +136,7 @@ pub struct ACASResolutionAdvisory {
 
     #[deku(
         bits = "1",
+        endian = "big",
         map = "|v: bool| -> Result<_, DekuError> {
             if *issued_ra { Ok(Some(v)) } else { Ok(None) }
         }"
@@ -139,13 +145,14 @@ pub struct ACASResolutionAdvisory {
     /// Active resolution advisories: positive/vertical speed limit
     pub positive: Option<bool>,
 
-    #[deku(bits = "7")]
+    #[deku(bits = "7", endian = "big")]
     #[serde(skip)]
     /// Active resolution advisories: reserved for ACAS III
     pub reserved_acas3: u16,
 
     #[deku(
         bits = "1",
+        endian = "big",
         map = "|v: bool| -> Result<_, DekuError> {
             if *issued_ra { Ok(Some(v)) } else { Ok(None) }
         }"
@@ -156,6 +163,7 @@ pub struct ACASResolutionAdvisory {
 
     #[deku(
         bits = "1",
+        endian = "big",
         map = "|v: bool| -> Result<_, DekuError> {
             if *issued_ra { Ok(Some(v)) } else { Ok(None) }
         }"
@@ -166,6 +174,7 @@ pub struct ACASResolutionAdvisory {
 
     #[deku(
         bits = "1",
+        endian = "big",
         map = "|v: bool| -> Result<_, DekuError> {
             if *issued_ra { Ok(Some(v)) } else { Ok(None) }
         }"
@@ -176,6 +185,7 @@ pub struct ACASResolutionAdvisory {
 
     #[deku(
         bits = "1",
+        endian = "big",
         map = "|v: bool| -> Result<_, DekuError> {
             if *issued_ra { Ok(Some(v)) } else { Ok(None) }
         }"
@@ -184,11 +194,11 @@ pub struct ACASResolutionAdvisory {
     /// Resolution advisory complements record: do not turn right
     pub no_right: Option<bool>,
 
-    #[deku(bits = "1")]
+    #[deku(bits = "1", endian = "big")]
     /// RA terminated
     pub terminated: bool,
 
-    #[deku(bits = "1")]
+    #[deku(bits = "1", endian = "big")]
     /// Multiple threat encounter (not supported)
     pub multiple: bool,
 
@@ -197,13 +207,17 @@ pub struct ACASResolutionAdvisory {
     pub threat_type: ThreatType,
 }
 
+impl ACASResolutionAdvisory {
+    const CODE: u8 = 0x30;
+}
+
 #[derive(Debug, PartialEq, Serialize, Deserialize, DekuRead, Clone)]
-#[deku(id_type = "u8", bits = "2")]
+#[deku(id_type = "u8", id_endian = "big", bits = "2")]
 #[serde(untagged)]
 pub enum ThreatType {
     #[deku(id = "0")]
     NoIdentity {
-        #[deku(bits = "26")]
+        #[deku(bits = "26", endian = "big")]
         #[serde(skip)]
         unused: u32,
     },
@@ -216,7 +230,7 @@ pub enum ThreatType {
 
     #[deku(id = "3")]
     NotAssigned {
-        #[deku(bits = "26")]
+        #[deku(bits = "26", endian = "big")]
         #[serde(skip)]
         unused: u32,
     },
@@ -227,7 +241,7 @@ pub struct ThreadAddress {
     /// Threat identity data (icao24).
     pub threat_identity: ICAO,
 
-    #[deku(bits = "2")]
+    #[deku(bits = "2", endian = "big")]
     #[serde(skip)]
     pub zeros: u8,
 }
@@ -240,6 +254,7 @@ pub struct ThreatOrientation {
 
     #[deku(
         bits = "7",
+        endian = "big",
         map = "|n: u8| -> Result<_, DekuError> {
             if n == 0 { Ok(None) } else { Ok(Some((n as f32 - 1.) / 10.)) }
         }"
@@ -250,6 +265,7 @@ pub struct ThreatOrientation {
 
     #[deku(
         bits = "6",
+        endian = "big",
         map = "|n: u16| -> Result<_, DekuError> {
             if n == 0 { Ok(None) } else { Ok(Some(6 * (n - 1) + 3)) }
         }"
@@ -261,7 +277,7 @@ pub struct ThreatOrientation {
 }
 
 fn fail_if_not30(value: u8) -> Result<u8, DekuError> {
-    if value == 0x30 {
+    if value == ACASResolutionAdvisory::CODE {
         Ok(value)
     } else {
         Err(DekuError::Assertion(
