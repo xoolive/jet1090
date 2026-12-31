@@ -592,9 +592,8 @@ impl DekuReader<'_, AC13Field> for DF20DataSelector {
         Self: Sized,
     {
         let mut result = Self::default();
-        let res = reader.read_bits(56, Order::Msb0)?;
-        let bits = res.unwrap();
-        let buf = bits.into_vec();
+        let mut buf = [0; 7];
+        reader.read_bytes_const_into(&mut buf, Order::Msb0)?;
         debug!(
             "Decoding {:?} according to various hypotheses",
             buf.as_slice()
@@ -710,8 +709,8 @@ impl DekuReader<'_> for DF21DataSelector {
         Self: Sized,
     {
         let mut result = Self::default();
-        let res = reader.read_bits(56, Order::Msb0)?;
-        let buf = res.unwrap().into_vec();
+        let mut buf = [0; 7];
+        reader.read_bytes_const_into(&mut buf, Order::Msb0)?;
         debug!(
             "Decoding {:?} according to various hypotheses",
             buf.as_slice()

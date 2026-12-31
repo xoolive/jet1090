@@ -483,26 +483,21 @@ impl DekuContainerRead<'_> for Message {
         Ok((reader.bits_read, value))
     }
 
+    #[inline]
     fn from_bytes(
         input: (&[u8], usize),
     ) -> Result<((&[u8], usize), Self), DekuError>
     where
         Self: Sized,
     {
-        let mut cursor = deku::no_std_io::Cursor::new(input.0);
-        let reader = &mut Reader::new(&mut cursor);
-        if input.1 != 0 {
-            reader.skip_bits(input.1, Order::Msb0)?;
+        let (bytes, offset) = input;
+        if offset != 0 {
+            let mut cursor = deku::no_std_io::Cursor::new(bytes);
+            let (bits, message) = Self::from_reader((&mut cursor, offset))?;
+            return Ok(((&bytes[bits / 8..], bits % 8), message));
         }
 
-        let value = Self::from_reader_with_ctx(reader, ())?;
-        let read_whole_byte = reader.bits_read.is_multiple_of(8);
-        let idx = if read_whole_byte {
-            reader.bits_read / 8
-        } else {
-            (reader.bits_read - (reader.bits_read % 8)) / 8
-        };
-        Ok(((&input.0[idx..], reader.bits_read % 8), value))
+        Self::decode_bytes(bytes)
     }
 }
 
@@ -514,30 +509,39 @@ impl DekuReader<'_> for Message {
     where
         Self: Sized,
     {
-        const MODES_LONG_MSG_BYTES: usize = 14;
-        const MODES_SHORT_MSG_BYTES: usize = 7;
+        let mut frame = [0; Self::LONG_FRAME_LEN];
+        reader.read_bytes(1, &mut frame[..1], Order::Msb0)?;
+        let len = Self::frame_len(frame[0]);
+        reader.read_bytes(len - 1, &mut frame[1..len], Order::Msb0)?;
+        Self::decode_bytes(&frame[..len]).map(|(_, message)| message)
+    }
+}
 
-        let mut remaining_bytes = vec![];
+impl Message {
+    const LONG_FRAME_LEN: usize = 14;
 
-        let value = reader.read_bits(8, Order::Msb0)?;
-        let res = value.unwrap().into_vec();
-        remaining_bytes.extend_from_slice(&res);
-
-        // Decode the DF quickly to determine the length of the message
-        let df = remaining_bytes[0] >> 3;
-
-        let bit_len = if df & 0x10 != 0 {
-            MODES_LONG_MSG_BYTES * 8
+    fn frame_len(first: u8) -> usize {
+        if first & 0x80 == 0 {
+            7
         } else {
-            MODES_SHORT_MSG_BYTES * 8
-        };
-        debug!("Reading {} bits based on DF={}", bit_len, df);
+            Self::LONG_FRAME_LEN
+        }
+    }
 
-        let value = reader.read_bits(bit_len - 8, Order::Msb0)?;
-        let res = value.unwrap().into_vec();
-        remaining_bytes.extend_from_slice(&res);
-
-        let crc = modes_checksum(&remaining_bytes, bit_len)?;
+    fn decode_bytes(bytes: &[u8]) -> Result<((&[u8], usize), Self), DekuError> {
+        let first = bytes
+            .first()
+            .ok_or(DekuError::Incomplete(NeedSize::new(8)))?;
+        let len = Self::frame_len(*first);
+        // Match from_reader_with_ctx: after the first byte deku requests
+        // the entire remaining field. NeedSize reports that read's width.
+        let (frame, rest) = bytes.split_at_checked(len).ok_or_else(|| {
+            DekuError::Incomplete(NeedSize::new((len - 1) * 8))
+        })?;
+        let df = frame[0] >> 3;
+        let bits = frame.len() * 8;
+        debug!("Reading {} bits based on DF={}", bits, df);
+        let crc = modes_checksum(frame, bits)?;
         // The CRC must be 0 for extended squitters (DF=17 and DF=18): their
         // PI field is the parity with an interrogator identifier of 0
         match (df, crc) {
@@ -549,12 +553,10 @@ impl DekuReader<'_> for Message {
             )),
             _ => {
                 // Restart reading by creating a new cursor/reader (with context)
-                let mut input = deku::no_std_io::Cursor::new(&remaining_bytes);
+                let mut input = deku::no_std_io::Cursor::new(frame);
                 let mut reader = Reader::new(&mut input);
-                match DF::from_reader_with_ctx(&mut reader, crc) {
-                    Ok(df) => Ok(Self { crc, df }),
-                    Err(e) => Err(e),
-                }
+                let df = DF::from_reader_with_ctx(&mut reader, crc)?;
+                Ok(((rest, 0), Self { crc, df }))
             }
         }
     }
@@ -565,11 +567,8 @@ impl core::convert::TryFrom<&[u8]> for Message {
 
     #[inline]
     fn try_from(input: &[u8]) -> core::result::Result<Self, Self::Error> {
-        let total_len = input.len();
-        let mut cursor = deku::no_std_io::Cursor::new(input);
-        let (amt_read, res) =
-            <Self as DekuContainerRead>::from_reader((&mut cursor, 0))?;
-        if (amt_read / 8) != total_len {
+        let ((rest, _), res) = Self::from_bytes((input, 0))?;
+        if !rest.is_empty() {
             return Err(DekuError::Parse(("Too much data").into()));
         }
         Ok(res)
@@ -1766,6 +1765,43 @@ mod tests {
                 assert_eq!(ac.0, Some(39000));
             }
             _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn frame_boundaries_with_bit_offsets() {
+        let short = hex!("5d39d30e000000");
+        let long = hex!("8d406b902015a678d4d220aa4bda");
+        for frame in [short.as_slice(), long.as_slice()] {
+            for len in 0..frame.len() {
+                let bytes = &frame[..len];
+                let mut cursor = std::io::Cursor::new(bytes);
+                let error = Message::from_bytes((bytes, 0)).unwrap_err();
+                assert_eq!(
+                    error,
+                    Message::from_reader((&mut cursor, 0)).unwrap_err()
+                );
+            }
+            let expected = Message::try_from(frame).unwrap();
+            for offset in 0..8 {
+                let mut input = vec![0u8; frame.len() + 1];
+                for (i, &byte) in frame.iter().enumerate() {
+                    input[i] |= byte >> offset;
+                    if offset != 0 {
+                        input[i + 1] = byte << (8 - offset);
+                    }
+                }
+                let (rest, actual) =
+                    Message::from_bytes((&input, offset)).unwrap();
+                assert_eq!(actual, expected);
+                assert_eq!(rest, (&input[frame.len()..], offset));
+                let truncated =
+                    &input[..frame.len() - usize::from(offset == 0)];
+                assert!(matches!(
+                    Message::from_bytes((truncated, offset)),
+                    Err(DekuError::Incomplete(_))
+                ));
+            }
         }
     }
 
