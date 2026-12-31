@@ -282,6 +282,11 @@ pub struct DataLinkCapability {
 
 impl DataLinkCapability {
     const CODE: u8 = 0x10;
+
+    // Bits 10–14 are reserved.
+    pub(crate) fn matches_payload(payload: &[u8; 7]) -> bool {
+        payload[0] == Self::CODE && payload[1] & 0x7c == 0
+    }
 }
 
 fn fail_if_not0(value: u8) -> Result<u8, DekuError> {

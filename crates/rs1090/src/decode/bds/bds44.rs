@@ -123,6 +123,16 @@ pub struct MeteorologicalRoutineAirReport {
     pub humidity: Option<f64>,
 }
 
+impl MeteorologicalRoutineAirReport {
+    // Full inference requires INS or GNSS and null turbulence and humidity.
+    pub(crate) fn matches_payload(payload: &[u8; 7]) -> bool {
+        !cfg!(feature = "bds-infer")
+            || (matches!(payload[0] >> 4, 1 | 2)
+                && payload[5] & 3 == 0
+                && payload[6] == 0)
+    }
+}
+
 #[derive(Debug, PartialEq, Serialize, Deserialize, Clone)]
 pub enum FigureOfMerit {
     /// Invalid

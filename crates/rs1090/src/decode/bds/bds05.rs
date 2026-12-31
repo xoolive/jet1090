@@ -155,6 +155,13 @@ impl AirbornePosition {
         Self::from_reader_with_ctx(&mut reader, tc)
     }
 
+    pub(crate) fn matches_df20(payload: &[u8; 7], altitude: i32) -> bool {
+        // Bits 9–20 hold AC12. Check it before decoding both CPR fields.
+        let ac12 = u16::from_be_bytes([payload[1], payload[2]]) >> 4;
+        Self::accepts_type_code(payload[0] >> 3)
+            && altitude_ft(ac12).ok().flatten() == Some(altitude)
+    }
+
     pub(crate) fn accepts_type_code(tc: u8) -> bool {
         matches!(tc, 9..=18 | 20..=22)
     }

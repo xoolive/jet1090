@@ -163,6 +163,13 @@ pub struct SelectedVerticalIntention {
     pub target_altitude_source: TargetSource,
 }
 
+impl SelectedVerticalIntention {
+    // Bits 40–47 and 52–53 are reserved, numbered from one.
+    pub(crate) fn matches_payload(payload: &[u8; 7]) -> bool {
+        payload[4] & 1 == 0 && payload[5] & 0xfe == 0 && payload[6] & 0x18 == 0
+    }
+}
+
 #[derive(Debug, PartialEq, Serialize, Deserialize, DekuRead, Clone)]
 #[deku(id_type = "u8", id_endian = "big", bits = "2")]
 pub enum TargetSource {

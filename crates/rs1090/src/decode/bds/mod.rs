@@ -246,6 +246,26 @@ pub enum DecodedBds {
     Bds65(AircraftOperationStatus),
 }
 
+// Keep rejected scores cheap during inference. Only explicit decoders
+// and enabled debug logs need the diagnostic text.
+#[cfg(not(feature = "bds-infer"))]
+pub(super) type RejectedScore = std::convert::Infallible;
+
+#[cfg(feature = "bds-infer")]
+pub(super) struct RejectedScore(f64);
+
+#[cfg(feature = "bds-infer")]
+impl fmt::Display for RejectedScore {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "combined score {:.2} below threshold {:.1}",
+            self.0,
+            density::DENSITY_THRESHOLD
+        )
+    }
+}
+
 /// Apply the combined density + cross-field score gate to a successfully
 /// decoded candidate.
 ///
@@ -262,9 +282,9 @@ pub enum DecodedBds {
 /// cross-field penalty are accepted unconditionally (no signal). Without
 /// `bds-infer`, this function is the identity.
 #[inline]
-pub(crate) fn validate_score_gate(
+pub(super) fn validate_score_gate(
     decoded: &DecodedBds,
-) -> Result<(), DecodingError> {
+) -> Result<(), RejectedScore> {
     #[cfg(feature = "bds-infer")]
     {
         let mean = density::density_score(decoded);
@@ -274,10 +294,7 @@ pub(crate) fn validate_score_gate(
         }
         let score = mean.unwrap_or(0.0) + pen;
         if score < density::DENSITY_THRESHOLD {
-            Err(DecodingError::DecodingFailed(format!(
-                "combined score {score:.2} below threshold {:.1}",
-                density::DENSITY_THRESHOLD
-            )))
+            Err(RejectedScore(score))
         } else {
             Ok(())
         }
@@ -433,8 +450,20 @@ pub fn decode_bds(
 }
 
 fn apply_score_gate(decoded: DecodedBds) -> Result<DecodedBds, DecodingError> {
-    validate_score_gate(&decoded)?;
+    #[cfg(feature = "bds-infer")]
+    validate_score_gate(&decoded)
+        .map_err(|e| DecodingError::DecodingFailed(e.to_string()))?;
     Ok(decoded)
+}
+
+// The first two fields have opposite widths in BDS 5,0 and 6,0.
+// Both reports end with the same three 11-bit fields.
+pub(super) fn matches_bds50_or_60(buf: &[u8; 7]) -> bool {
+    let tail =
+        u64::from_be_bytes([0, 0, 0, buf[2], buf[3], buf[4], buf[5], buf[6]]);
+    [0, 11, 22]
+        .into_iter()
+        .all(|shift| valid_status((tail >> shift) & 0x7ff, 10))
 }
 
 /// Infer possible BDS codes from a Comm-B payload (inference mode)
@@ -509,35 +538,6 @@ pub fn infer_bds(payload: &[u8], icao24: Option<u32>) -> Vec<DecodedBds> {
     }
     #[cfg(not(feature = "bds-infer"))]
     let _ = icao24;
-
-    // Winner-take-all.
-    // Prefer BDS 1,0 / 2,0 / 3,0 with their mandatory byte-header prefixes
-    // (0x10 / 0x20 / 0x30). This is an inference heuristic: unheadered
-    // register layouts can also match those bytes. BDS 2,1 is deliberately excluded from
-    // this tier: registration validation helps, but registration-looking
-    // phantoms are still common enough that they must not evict other
-    // surviving candidates.
-    #[cfg(feature = "bds-infer")]
-    {
-        let has_winner = results.iter().any(|d| {
-            matches!(
-                d,
-                DecodedBds::Bds10(_)
-                    | DecodedBds::Bds20(_)
-                    | DecodedBds::Bds30(_)
-            )
-        });
-        if has_winner {
-            results.retain(|d| {
-                matches!(
-                    d,
-                    DecodedBds::Bds10(_)
-                        | DecodedBds::Bds20(_)
-                        | DecodedBds::Bds30(_)
-                )
-            });
-        }
-    }
 
     results
 }

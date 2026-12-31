@@ -220,6 +220,13 @@ pub struct CommonUsageGICBCapabilityReport {
     pub check_flag: bool,
 }
 
+impl CommonUsageGICBCapabilityReport {
+    // The last 27 bits must be zero (check_zeros).
+    pub(crate) fn matches_payload(payload: &[u8; 7]) -> bool {
+        payload[3] & 7 == 0 && payload[4..] == [0; 3]
+    }
+}
+
 fn is_false(value: &bool) -> bool {
     !*value
 }

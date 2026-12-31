@@ -209,6 +209,11 @@ pub struct ACASResolutionAdvisory {
 
 impl ACASResolutionAdvisory {
     const CODE: u8 = 0x30;
+
+    // The advisory register has a fixed first byte.
+    pub(crate) fn matches_payload(payload: &[u8; 7]) -> bool {
+        payload[0] == Self::CODE
+    }
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, DekuRead, Clone)]

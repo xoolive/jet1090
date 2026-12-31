@@ -127,6 +127,15 @@ pub struct MeteorologicalHazardReport {
     pub reserved: u8,
 }
 
+impl MeteorologicalHazardReport {
+    // The last five bits are reserved. Full inference also requires all five hazard levels to be null.
+    pub(crate) fn matches_payload(payload: &[u8; 7]) -> bool {
+        payload[6] & 0x1f == 0
+            && (!cfg!(feature = "bds-infer")
+                || (payload[0] == 0 && payload[1] >> 1 == 0))
+    }
+}
+
 #[derive(Debug, PartialEq, Serialize, Deserialize, Clone, Default)]
 pub enum Level {
     #[default]

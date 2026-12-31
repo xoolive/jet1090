@@ -200,6 +200,13 @@ pub struct GICBCapabilityReportPart2 {
     pub bds39: bool,
 }
 
+impl GICBCapabilityReportPart2 {
+    // The first eight capability bits are prohibited in both modes.
+    pub(crate) fn matches_payload(payload: &[u8; 7]) -> bool {
+        payload[0] == 0
+    }
+}
+
 fn is_false(value: &bool) -> bool {
     !*value
 }

@@ -1,5 +1,7 @@
 use deku::prelude::*;
+#[cfg(feature = "bds-infer")]
 use once_cell::sync::Lazy;
+#[cfg(feature = "bds-infer")]
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use tracing::{debug, trace};
@@ -114,6 +116,16 @@ const CHAR_LOOKUP: &[u8; 64] =
 #[inline]
 fn is_dash_placeholder(c: u8) -> bool {
     c == 0 || c == 32 || c == 45
+}
+
+impl AircraftAndAirlineRegistrationMarkings {
+    /// The last 13 bits must have clear status and two placeholder characters.
+    pub(crate) fn matches_airline_suffix(payload: &[u8; 7]) -> bool {
+        let suffix = u16::from_be_bytes([payload[5], payload[6]]);
+        suffix & 0x1000 == 0
+            && is_dash_placeholder(((suffix >> 6) & 0x3f) as u8)
+            && is_dash_placeholder((suffix & 0x3f) as u8)
+    }
 }
 
 fn read_registration<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
@@ -395,5 +407,23 @@ mod tests {
         assert!(!validate_registration("XXXXXX", 0x843a1b));
 
         assert!(!validate_registration("ZZZZZZ", 0x843a1b)); // Japan range, non-JA
+    }
+
+    #[test]
+    fn airline_suffix_matches_decoder() {
+        for suffix in 0..8192u16 {
+            let [hi, lo] = suffix.to_be_bytes();
+            let payload = [0x80, 0, 0, 0, 0, hi, lo];
+            assert_eq!(
+                AircraftAndAirlineRegistrationMarkings::matches_airline_suffix(
+                    &payload
+                ),
+                AircraftAndAirlineRegistrationMarkings::try_from(
+                    payload.as_slice()
+                )
+                .is_ok(),
+                "suffix {suffix:#x}"
+            );
+        }
     }
 }

@@ -191,6 +191,22 @@ pub struct HeadingAndSpeedReport {
     pub inertial_vertical_velocity: Option<i16>,
 }
 
+#[cfg(feature = "bds-infer")]
+const MAX_IAS_KT: u16 = 500;
+
+impl HeadingAndSpeedReport {
+    pub(crate) fn matches_prefix(buf: &[u8; 7]) -> bool {
+        let prefix =
+            u32::from_be_bytes([0, buf[0], buf[1], buf[2]]) as u64 >> 1;
+        let ias = prefix & 0x7ff;
+        #[cfg(feature = "bds-infer")]
+        if (ias as u16 & 0x3ff) > MAX_IAS_KT {
+            return false;
+        }
+        super::valid_status(prefix >> 11, 11) && super::valid_status(ias, 10)
+    }
+}
+
 fn read_heading<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
     reader: &mut Reader<R>,
 ) -> Result<Option<f64>, DekuError> {
@@ -229,7 +245,7 @@ fn read_ias<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
 
     // hard-reject: IAS > 500 kt is outside the civil-airliner envelope.
     #[cfg(feature = "bds-infer")]
-    if value > 500 {
+    if value > MAX_IAS_KT {
         return Err(DekuError::Assertion(
             format!("IAS value {value} > 500").into(),
         ));

@@ -82,6 +82,11 @@ pub struct AircraftIdentification {
 
 impl AircraftIdentification {
     const CODE: u8 = 0x20;
+
+    // The callsign register has a fixed first byte.
+    pub(crate) fn matches_payload(payload: &[u8; 7]) -> bool {
+        payload[0] == Self::CODE
+    }
 }
 
 fn callsign_read<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
