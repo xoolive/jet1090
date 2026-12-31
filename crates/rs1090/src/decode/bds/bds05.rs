@@ -165,49 +165,37 @@ pub(crate) fn decode_ac12<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
         (deku::ctx::Endian::Big, deku::ctx::BitSize(12)),
     )?;
 
+    altitude_ft(num)
+}
+
+pub(in crate::decode) fn altitude_ft(
+    num: u16,
+) -> Result<Option<i32>, DekuError> {
     // Check for all-zeros: altitude not available (DO-260B §2.2.5.1.5)
     if num == 0 {
         return Ok(None);
     }
-
-    let q = num & 0x10;
-
-    if q > 0 {
-        // Q-bit encoding: 25 ft increments with -1000 ft offset
+    let altitude = if num & 0x10 != 0 {
         // Per Annex 10 Vol IV §3.1.2.6.5.4: altitude = (N × 25) - 1000 ft
-        // Extract N by removing Q-bit: N = bits[1-3,5-11,12]
+        // Extract N from AC12 bits 1-7 and 9-12 (MSB first), omitting Q.
         // This supports negative altitudes for below-sea-level airports
         let n = ((num & 0x0fe0) >> 1) | (num & 0x000f);
-        let altitude = i32::from(n) * 25 - 1000;
-        // hard-reject: no civil airliner operates above 50 000 ft; values
-        // higher than this almost certainly come from a phantom BDS 05
-        // candidate decoded from a different BDS payload.
-        #[cfg(feature = "bds-infer")]
-        if altitude > 50000 {
-            return Err(DekuError::Assertion(
-                format!("BDS 05 altitude {altitude} ft > 50 000 ft").into(),
-            ));
-        }
-        Ok(Some(altitude))
+        Some(i32::from(n) * 25 - 1000)
     } else {
         // Gillham code encoding: 100 ft resolution, legacy Mode C
-        // Uses Gray code with D1,D2,D4,A1,A2,A4,B1,B2,B4,C1,C2,C4 bit positions
-        // Already supports negative altitudes via gray2alt conversion
-        let mut n = ((num & 0x0fc0) << 1) | (num & 0x003f);
-        n = decode_id13(n);
-        if let Ok(n) = gray2alt(n) {
-            let altitude = n * 100;
-            #[cfg(feature = "bds-infer")]
-            if altitude > 50000 {
-                return Err(DekuError::Assertion(
-                    format!("BDS 05 altitude {altitude} ft > 50 000 ft").into(),
-                ));
-            }
-            Ok(Some(altitude))
-        } else {
-            Ok(None)
-        }
+        // Gray code digits: D2,D4,A1,A2,A4,B1,B2,B4,C1,C2,C4 (D1 is Q).
+        // Restore the missing M bit for the 13-bit Gillham decoder.
+        let code = ((num & 0x0fc0) << 1) | (num & 0x003f);
+        gray2alt(decode_id13(code)).ok().map(|n| n * 100)
+    };
+    // Reject implausibly high altitudes to reduce false BDS 0,5 candidates.
+    #[cfg(feature = "bds-infer")]
+    if let Some(alt) = altitude.filter(|&alt| alt > 50_000) {
+        return Err(DekuError::Assertion(
+            format!("BDS 05 altitude {alt} ft > 50 000 ft").into(),
+        ));
     }
+    Ok(altitude)
 }
 
 fn read_source(tc: u8) -> Result<Source, DekuError> {

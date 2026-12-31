@@ -7,11 +7,9 @@
 
 use super::adsb::ME;
 use super::bds::bds05::{
-    decode_ac12, AirbornePosition, Source, SurveillanceStatus,
+    altitude_ft, AirbornePosition, Source, SurveillanceStatus,
 };
 use super::cpr::CPRFormat;
-use deku::no_std_io::Cursor;
-use deku::reader::Reader;
 use serde::{Deserialize, Serialize};
 
 /// Reads `len` bits of a 56-bit ME field, from ME bit `first` (1-indexed,
@@ -81,9 +79,7 @@ impl CoarsePosition {
             _ => SurveillanceStatus::NoCondition,
         };
         let ac12 = me_bits(me, 8, 12) as u16;
-        let bytes = [(ac12 >> 4) as u8, ((ac12 & 0xf) << 4) as u8];
-        let mut cursor = Cursor::new(&bytes);
-        let alt = decode_ac12(&mut Reader::new(&mut cursor)).ok().flatten();
+        let alt = altitude_ft(ac12).ok().flatten();
         let track = (me_bits(me, 20, 1) == 1)
             .then(|| me_bits(me, 21, 5) as f64 * 360. / 32.);
         let groundspeed = match me_bits(me, 26, 6) {
