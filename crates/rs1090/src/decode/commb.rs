@@ -583,6 +583,11 @@ impl fmt::Display for DF20DataSelector {
     }
 }
 
+pub(super) enum Inference {
+    Reply { altitude: Option<i32> },
+    Standalone,
+}
+
 impl DekuReader<'_, AC13Field> for DF20DataSelector {
     fn from_reader_with_ctx<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
         reader: &mut Reader<R>,
@@ -591,62 +596,74 @@ impl DekuReader<'_, AC13Field> for DF20DataSelector {
     where
         Self: Sized,
     {
-        let mut result = Self::default();
+        Self::infer(reader, ac.0)
+    }
+}
+
+impl DF20DataSelector {
+    // DF20 and DF21 share all hypotheses except BDS 0,5, which needs
+    // DF20's altitude for validation.
+    fn infer<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
+        reader: &mut Reader<R>,
+        altitude: Option<i32>,
+    ) -> Result<Self, DekuError> {
         let mut buf = [0; 7];
         reader.read_bytes_const_into(&mut buf, Order::Msb0)?;
-        debug!(
-            "Decoding {:?} according to various hypotheses",
-            buf.as_slice()
-        );
-
-        if buf.iter().all(|&x| x == 0) {
-            result.is_empty = true;
-            return Ok(result);
+        if buf == [0; 7] {
+            return Ok(Self {
+                is_empty: true,
+                ..Self::default()
+            });
         }
 
         // Missing altitude is not evidence for a position report. Retain
         // exact agreement as a conservative inference rule, even for
         // TC 20–22 where GNSS and pressure altitude can legitimately differ.
+        Ok(Self::candidates(buf, Inference::Reply { altitude }))
+    }
+
+    // DF20, DF21 and standalone inference differ in their evidence for
+    // BDS 0,5 and treatment of empty payloads. Share the remaining checks.
+    pub(super) fn candidates(buf: [u8; 7], mode: Inference) -> Self {
+        let mut result = Self::default();
+        debug!("Decoding {buf:?} according to various hypotheses");
         let tc = buf[0] >> 3;
-        if let Some(alt) = ac.0 {
-            if AirbornePosition::accepts_type_code(tc) {
-                match AirbornePosition::from_payload(buf.as_slice()) {
-                    Ok(bds05) if bds05.alt == Some(alt) => {
-                        result.bds05 = Some(bds05);
-                    }
-                    Ok(_) => (),
-                    Err(e) => debug!("Hypothesis BDS05: {e}"),
-                }
-            }
+        let try_position = match mode {
+            Inference::Reply { altitude } => altitude.is_some(),
+            Inference::Standalone => true,
+        };
+        if try_position && AirbornePosition::accepts_type_code(tc) {
+            result.bds05 = AirbornePosition::from_payload(&buf)
+                .inspect_err(|e| debug!("Hypothesis BDS05: {e}"))
+                .ok()
+                .filter(|bds05| match mode {
+                    Inference::Reply { altitude } => bds05.alt == altitude,
+                    Inference::Standalone => true,
+                });
         }
-        match DataLinkCapability::try_from(buf.as_slice()) {
-            Ok(bds10) => result.bds10 = Some(bds10),
-            Err(e) => debug!("Hypothesis BDS10: {}", e.to_string()),
-        }
-        match CommonUsageGICBCapabilityReport::try_from(buf.as_slice()) {
-            Ok(bds17) => result.bds17 = Some(bds17),
-            Err(e) => debug!("Hypothesis BDS17: {}", e.to_string()),
-        }
-        match GICBCapabilityReportPart1::try_from(buf.as_slice()) {
-            Ok(bds18) => result.bds18 = Some(bds18),
-            Err(e) => debug!("Hypothesis BDS18: {}", e.to_string()),
-        }
-        match GICBCapabilityReportPart2::try_from(buf.as_slice()) {
-            Ok(bds19) => result.bds19 = Some(bds19),
-            Err(e) => debug!("Hypothesis BDS19: {}", e.to_string()),
-        }
-        match AircraftIdentification::try_from(buf.as_slice()) {
-            Ok(bds20) => result.bds20 = Some(bds20),
-            Err(e) => debug!("Hypothesis BDS20: {}", e.to_string()),
-        }
-        match AircraftAndAirlineRegistrationMarkings::try_from(buf.as_slice()) {
-            Ok(bds21) => result.bds21 = Some(bds21),
-            Err(e) => debug!("Hypothesis BDS21: {}", e.to_string()),
-        }
-        match ACASResolutionAdvisory::try_from(buf.as_slice()) {
-            Ok(bds30) => result.bds30 = Some(bds30),
-            Err(e) => debug!("Hypothesis BDS30: {}", e.to_string()),
-        }
+        result.bds10 = DataLinkCapability::try_from(buf.as_slice())
+            .inspect_err(|e| debug!("Hypothesis BDS10: {e}"))
+            .ok();
+        result.bds17 =
+            CommonUsageGICBCapabilityReport::try_from(buf.as_slice())
+                .inspect_err(|e| debug!("Hypothesis BDS17: {e}"))
+                .ok();
+        result.bds18 = GICBCapabilityReportPart1::try_from(buf.as_slice())
+            .inspect_err(|e| debug!("Hypothesis BDS18: {e}"))
+            .ok();
+        result.bds19 = GICBCapabilityReportPart2::try_from(buf.as_slice())
+            .inspect_err(|e| debug!("Hypothesis BDS19: {e}"))
+            .ok();
+        result.bds20 = AircraftIdentification::try_from(buf.as_slice())
+            .inspect_err(|e| debug!("Hypothesis BDS20: {e}"))
+            .ok();
+        result.bds21 =
+            AircraftAndAirlineRegistrationMarkings::try_from(buf.as_slice())
+                .inspect_err(|e| debug!("Hypothesis BDS21: {e}"))
+                .ok();
+        result.bds30 = ACASResolutionAdvisory::try_from(buf.as_slice())
+            .inspect_err(|e| debug!("Hypothesis BDS30: {e}"))
+            .ok();
         match SelectedVerticalIntention::try_from(buf.as_slice()) {
             Ok(bds40) => {
                 keep_scored_candidate!(result.bds40 = bds40, Bds40, "BDS40")
@@ -688,7 +705,7 @@ impl DekuReader<'_, AC13Field> for DF20DataSelector {
             }
         }
 
-        Ok(result)
+        result
     }
 }
 
@@ -700,106 +717,26 @@ impl DekuReader<'_> for DF21DataSelector {
     where
         Self: Sized,
     {
-        let mut result = Self::default();
-        let mut buf = [0; 7];
-        reader.read_bytes_const_into(&mut buf, Order::Msb0)?;
-        debug!(
-            "Decoding {:?} according to various hypotheses",
-            buf.as_slice()
-        );
-
-        if buf.iter().all(|&x| x == 0) {
-            result.is_empty = true;
-            return Ok(result);
-        }
-
-        let tc = &buf[0] >> 3;
-
         // On purpose: do not try bds05 here.
         // The reason for that is that there is no way to validate the altitude
-        // Read the first 5 bits as a u8 and get the typecode
-        /*if (9..22).contains(&tc) && tc != 19 {
-            match AirbornePosition::try_from(buf.as_slice()) {
-                Ok(bds05) => result.bds05 = Some(bds05),
-                Err(e) => debug!("Hypothesis BDS05: {}", e.to_string()),
-            }
-        } else {
-            debug!(
-                "Hypothesis BDS05: Typecode {} should be in [9, 18] or [20, 22]",
-                tc
-            )
-        }*/
-
-        match DataLinkCapability::try_from(buf.as_slice()) {
-            Ok(bds10) => result.bds10 = Some(bds10),
-            Err(e) => debug!("Hypothesis BDS10: {}", e.to_string()),
-        }
-        match CommonUsageGICBCapabilityReport::try_from(buf.as_slice()) {
-            Ok(bds17) => result.bds17 = Some(bds17),
-            Err(e) => debug!("Hypothesis BDS17: {}", e.to_string()),
-        }
-        match GICBCapabilityReportPart1::try_from(buf.as_slice()) {
-            Ok(bds18) => result.bds18 = Some(bds18),
-            Err(e) => debug!("Hypothesis BDS18: {}", e.to_string()),
-        }
-        match GICBCapabilityReportPart2::try_from(buf.as_slice()) {
-            Ok(bds19) => result.bds19 = Some(bds19),
-            Err(e) => debug!("Hypothesis BDS19: {}", e.to_string()),
-        }
-        match AircraftIdentification::try_from(buf.as_slice()) {
-            Ok(bds20) => result.bds20 = Some(bds20),
-            Err(e) => debug!("Hypothesis BDS20: {}", e.to_string()),
-        }
-        match AircraftAndAirlineRegistrationMarkings::try_from(buf.as_slice()) {
-            Ok(bds21) => result.bds21 = Some(bds21),
-            Err(e) => debug!("Hypothesis BDS21: {}", e.to_string()),
-        }
-        match ACASResolutionAdvisory::try_from(buf.as_slice()) {
-            Ok(bds30) => result.bds30 = Some(bds30),
-            Err(e) => debug!("Hypothesis BDS30: {}", e.to_string()),
-        }
-        match SelectedVerticalIntention::try_from(buf.as_slice()) {
-            Ok(bds40) => {
-                keep_scored_candidate!(result.bds40 = bds40, Bds40, "BDS40")
-            }
-            Err(e) => debug!("Hypothesis BDS40: {}", e.to_string()),
-        }
-        match MeteorologicalRoutineAirReport::try_from(buf.as_slice()) {
-            Ok(bds44) => {
-                keep_scored_candidate!(result.bds44 = bds44, Bds44, "BDS44")
-            }
-            Err(e) => debug!("Hypothesis BDS44: {}", e.to_string()),
-        }
-        match MeteorologicalHazardReport::try_from(buf.as_slice()) {
-            Ok(bds45) => {
-                keep_scored_candidate!(result.bds45 = bds45, Bds45, "BDS45")
-            }
-            Err(e) => debug!("Hypothesis BDS45: {}", e.to_string()),
-        }
-        match TrackAndTurnReport::try_from(buf.as_slice()) {
-            Ok(bds50) => {
-                keep_scored_candidate!(result.bds50 = bds50, Bds50, "BDS50")
-            }
-            Err(e) => debug!("Hypothesis BDS50: {}", e.to_string()),
-        }
-        match HeadingAndSpeedReport::try_from(buf.as_slice()) {
-            Ok(bds60) => {
-                keep_scored_candidate!(result.bds60 = bds60, Bds60, "BDS60")
-            }
-            Err(e) => debug!("Hypothesis BDS60: {}", e.to_string()),
-        }
-
-        // BDS 6,5 starts after the five-bit type code. Use the same
-        // airborne-only subtype policy as explicit Comm-B decoding.
-        if tc == 31 {
-            match super::bds::decode_bds(buf.as_slice(), 0x65) {
-                Ok(DecodedBds::Bds65(status)) => result.bds65 = Some(status),
-                Ok(_) => unreachable!(),
-                Err(e) => debug!("Hypothesis BDS65: {e}"),
-            }
-        }
-
-        Ok(result)
+        let result = DF20DataSelector::infer(reader, None)?;
+        Ok(Self {
+            is_empty: result.is_empty,
+            bds05: result.bds05,
+            bds10: result.bds10,
+            bds17: result.bds17,
+            bds18: result.bds18,
+            bds19: result.bds19,
+            bds20: result.bds20,
+            bds21: result.bds21,
+            bds30: result.bds30,
+            bds40: result.bds40,
+            bds44: result.bds44,
+            bds45: result.bds45,
+            bds50: result.bds50,
+            bds60: result.bds60,
+            bds65: result.bds65,
+        })
     }
 }
 
@@ -1035,6 +972,135 @@ mod tests {
             bds.bds65,
             Some(AircraftOperationStatus::Airborne(_))
         ));
+    }
+
+    // Independent oracle for the standalone path. It has no DF20 altitude
+    // and resolves high-confidence registers before returning candidates.
+    fn check_standalone_inference(payload: &[u8]) -> Vec<DecodedBds> {
+        use crate::decode::bds::{decode_bds, infer_bds};
+        let expected: Vec<_> = [
+            0x05, 0x10, 0x17, 0x18, 0x19, 0x20, 0x21, 0x30, 0x40, 0x44, 0x45,
+            0x50, 0x60, 0x65,
+        ]
+        .into_iter()
+        .filter_map(|code| decode_bds(payload, code).ok())
+        .collect();
+
+        let inferred = infer_bds(payload, None);
+        #[cfg(feature = "bds-infer")]
+        if let Some(winner) = expected.iter().find(|candidate| {
+            matches!(
+                candidate,
+                DecodedBds::Bds10(_)
+                    | DecodedBds::Bds20(_)
+                    | DecodedBds::Bds30(_)
+            )
+        }) {
+            assert_eq!(
+                inferred,
+                std::slice::from_ref(winner),
+                "{payload:02x?}"
+            );
+            return expected;
+        }
+
+        assert_eq!(inferred, expected, "{payload:02x?}");
+        expected
+    }
+
+    #[test]
+    fn inference_matches_explicit_decoding() {
+        use crate::decode::bds::decode_bds;
+
+        check_standalone_inference(&hex!("940f19680c0000010203"));
+
+        // A seed must succeed for its own register. Otherwise an overly
+        // strict prefilter could pass every comparison by returning None.
+        for (code, original) in [
+            (0x05, hex!("58c382d690c8ac")),
+            (0x05, hex!("b0c382d690c8ac")),
+            (0x10, hex!("10010080f50000")),
+            (0x17, hex!("fa81c100000000")),
+            (0x18, hex!("0080008fc083f0")),
+            (0x19, hex!("00018003800080")),
+            (0x20, hex!("201584f2346820")),
+            (0x21, hex!("940f19680c0000")),
+            (0x30, hex!("3080000401234c")),
+            (0x40, hex!("85e42f31300000")),
+            (0x44, hex!("185bd5cf400000")),
+            (0x45, hex!("0001fb80000000")),
+            (0x50, hex!("81951536e024d4")),
+            (0x60, hex!("a74a072bfdefc1")),
+            (0x65, hex!("f8000000004900")),
+            (0x17, hex!("02000000000000")),
+            (0x19, hex!("00000000000080")),
+        ] {
+            let expected = decode_bds(&original, code).unwrap();
+            assert!(
+                crate::decode::bds::infer_bds(&original, None)
+                    .contains(&expected),
+                "BDS {code:02x} seed"
+            );
+            for bit in 0..=56 {
+                let mut payload = original;
+                if bit < 56 {
+                    payload[bit / 8] ^= 0x80 >> (bit % 8);
+                    for second in bit + 1..56 {
+                        let mut pair = payload;
+                        pair[second / 8] ^= 0x80 >> (second % 8);
+                        check_standalone_inference(&pair);
+                    }
+                }
+                let expected = check_standalone_inference(&payload);
+                // Empty frame replies are not inferred.
+                if payload == [0; 7] {
+                    continue;
+                }
+
+                let position = AirbornePosition::from_payload(&payload)
+                    .ok()
+                    .filter(|p| p.alt.is_some());
+                let altitude = AC13Field(position.as_ref().and_then(|p| p.alt));
+                let mut reader = Reader::new(std::io::Cursor::new(payload));
+                let df20 = DF20DataSelector::from_reader_with_ctx(
+                    &mut reader,
+                    altitude,
+                )
+                .unwrap();
+                let mut reader = Reader::new(std::io::Cursor::new(payload));
+                let df21 =
+                    DF21DataSelector::from_reader_with_ctx(&mut reader, ())
+                        .unwrap();
+                assert_eq!(df20.bds05, position, "{payload:02x?}");
+                assert!(df21.bds05.is_none());
+
+                let actual: Vec<_> = [
+                    df21.bds10.map(DecodedBds::Bds10),
+                    df21.bds17.map(DecodedBds::Bds17),
+                    df21.bds18.map(DecodedBds::Bds18),
+                    df21.bds19.map(DecodedBds::Bds19),
+                    df21.bds20.map(DecodedBds::Bds20),
+                    df21.bds21.map(DecodedBds::Bds21),
+                    df21.bds30.map(DecodedBds::Bds30),
+                    df21.bds40.map(DecodedBds::Bds40),
+                    df21.bds44.map(DecodedBds::Bds44),
+                    df21.bds45.map(DecodedBds::Bds45),
+                    df21.bds50.map(DecodedBds::Bds50),
+                    df21.bds60.map(DecodedBds::Bds60),
+                    df21.bds65.map(DecodedBds::Bds65),
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
+                let expected: Vec<_> = expected
+                    .into_iter()
+                    .filter(|candidate| {
+                        !matches!(candidate, DecodedBds::Bds05(_))
+                    })
+                    .collect();
+                assert_eq!(actual, expected, "{payload:02x?}");
+            }
+        }
     }
 
     #[test]
