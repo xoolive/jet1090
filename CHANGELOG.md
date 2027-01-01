@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.10.0] - 2027-01-01
+
+### Upgrade notes
+
+- With SDR receivers, the `frame` of short messages (DF 0, 4, 5, 11) is now 7
+  bytes long instead of 14.
+- With an Airspy, all levels in dBFS rise by 6 dB. The SNR is unchanged.
+
 ### Parquet output
 
 - Add `--output-parquet` to write messages in a directory of Parquet files. A
