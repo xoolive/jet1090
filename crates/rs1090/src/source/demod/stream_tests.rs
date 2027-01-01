@@ -149,7 +149,7 @@ fn complete_short_eof_tail_is_decoded_without_padding() {
     assert!(demodulator.push(&iq).is_empty()); // Not enough long-frame lookahead.
     let messages = demodulator.finish();
     assert_eq!(messages.len(), 1);
-    assert_eq!(&messages[0].1.msg[..7], &hex::decode(SHORT).unwrap());
+    assert_eq!(messages[0].1.frame(), hex::decode(SHORT).unwrap());
     let mut demodulator = Demodulator6000::default();
     assert!(demodulator.push(&iq[..300]).is_empty());
     assert!(demodulator.finish().is_empty()); // Incomplete short payload.
@@ -311,10 +311,10 @@ async fn private_recordings_preserve_independently_verified_anchors() {
         let expected = one_shot();
         for &(index, frame) in anchors {
             let frame = hex::decode(frame).unwrap();
+            // Positions may differ by half a pulse between detectors
             assert!(
-                expected
-                    .iter()
-                    .any(|(i, msg, _)| *i == index && msg.as_slice() == frame),
+                expected.iter().any(|(i, msg, _)| i.abs_diff(index) <= 3
+                    && msg.as_slice() == frame),
                 "missing independent anchor {name} at {index}"
             );
         }
@@ -327,4 +327,35 @@ async fn private_recordings_preserve_independently_verified_anchors() {
             assert_eq!(result, expected, "{name}, chunk {size}");
         }
     }
+}
+
+#[test]
+fn messages_at_6_msps_do_not_depend_on_the_gain() {
+    let frames = |amplitude| {
+        let iq = iq6000(LONG, &[20, 1500], 3000, amplitude);
+        run6000(&iq, &[3000])
+            .into_iter()
+            .map(|(index, frame, _)| (index, frame))
+            .collect::<Vec<_>>()
+    };
+    let expected = frames(29000);
+    assert_eq!(expected.len(), 2);
+    for amplitude in [10, 100, 1000] {
+        assert_eq!(frames(amplitude), expected);
+    }
+}
+
+#[test]
+fn frames_of_short_messages_exclude_the_following_bits() {
+    let mut msg = [0xff; 14];
+    msg[..7].copy_from_slice(&hex::decode(SHORT).unwrap());
+    let message = |msg| ModeSMessage {
+        msg,
+        signal_level: 0.5,
+        score: 0,
+        sample_position: 0,
+    };
+    assert_eq!(message(msg).frame(), hex::decode(SHORT).unwrap());
+    let long: [u8; 14] = hex::decode(LONG).unwrap().try_into().unwrap();
+    assert_eq!(message(long).frame(), long);
 }

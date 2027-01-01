@@ -203,6 +203,7 @@ async fn supervise_sdr(
         };
 
         let mut source = source;
+        let started = tokio::time::Instant::now();
         let outcome = tokio::select! {
             result = iqread::receiver_with_stats(
                 tx.clone(),
@@ -221,6 +222,10 @@ async fn supervise_sdr(
         match outcome {
             Ok(()) => return,
             Err(error) => {
+                // Keep waiting longer if the device opens but fails right away
+                if started.elapsed() >= SDR_MAX_BACKOFF {
+                    backoff = SDR_INITIAL_BACKOFF;
+                }
                 health::set_source_status(
                     &health,
                     &source_label,
@@ -341,7 +346,7 @@ pub struct Source {
     pub airport: Option<String>,
     /// Localize the source of data, altitude (in m, WGS84 height)
     pub altitude: Option<f64>,
-    /// Gain setting for SDR devices (RTL-SDR/Soapy default: 49.6, Airspy default: auto)
+    /// Gain setting for SDR devices (RTL-SDR/Soapy default: 49.6, Airspy default: 50, the maximum)
     #[cfg(feature = "sdr")]
     pub gain: Option<Gain>,
     /// Sample rate in Hz (2.4e6 or 6.0e6, default: 2.4e6)
@@ -929,8 +934,8 @@ impl Source {
                     AirspyDeviceSelector::Index(0)
                 };
 
-                // Default sensitivity gain is 50 (max ~21 for Airspy R2 in sensitivity
-                // mode, but the library accepts 0-100 as a percentage).
+                // desperado maps 0-50 to the sensitivity presets of the Airspy (0-21):
+                // the default is the maximum gain.
                 let gain = self.gain.clone().unwrap_or(Gain::Manual(50.0));
                 let sample_rate = self.sample_rate.unwrap_or(RATE_6M);
                 let bias_tee = self.bias_tee.unwrap_or(false);
