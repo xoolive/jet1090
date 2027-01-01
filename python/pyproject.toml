@@ -35,5 +35,5 @@ extend-exclude = ["*.md"]
 addopts = "--log-level=INFO --color=yes"
 
 [build-system]
-requires = ["maturin==1.16.0"]
+requires = ["maturin==1.17.3"]
 build-backend = "maturin"
