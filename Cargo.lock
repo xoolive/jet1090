@@ -184,12 +184,9 @@ dependencies = [
 
 [[package]]
 name = "approx"
-version = "0.7.0"
+version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b26ef1abb587d09002f7f3167b3fffc877cbcbb4639fb6c1a701579b4510757a"
-dependencies = [
- "paste",
-]
+checksum = "28ac12ddbd5e72509982e9f80db596a54bbf212bf464cfffd33a91c19f210c49"
 
 [[package]]
 name = "ar_archive_writer"
@@ -3468,12 +3465,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "paste"
-version = "1.0.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
-
-[[package]]
 name = "pbkdf2"
 version = "0.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4435,7 +4426,7 @@ name = "rs1090"
 version = "0.9.0"
 dependencies = [
  "ansi_term",
- "approx 0.7.0",
+ "approx 0.7.2",
  "arrow-array",
  "arrow-buffer",
  "arrow-schema",
