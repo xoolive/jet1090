@@ -13,7 +13,8 @@
     };
 
     crane = {
-      url = "github:ipetkov/crane";
+      # Newer Crane requires jaq's --from/--to flags, unavailable in nixos-25.05.
+      url = "github:ipetkov/crane/95e62def851e9d650f0eab63cb4f59a3306e20bd";
     };
 
     advisory-db = {
