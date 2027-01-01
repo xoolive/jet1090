@@ -100,7 +100,7 @@ cargo add rs1090
 Or add the following line to your `Cargo.toml`:
 
 ```toml
-rs1090 = "0.9.0"  # check crates.io for the latest version
+rs1090 = "0.10.0"  # check crates.io for the latest version
 ```
 
 ## Usage
