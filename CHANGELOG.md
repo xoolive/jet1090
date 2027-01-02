@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Faster decoding
+
+- Decode Mode S messages about 30 times faster, with almost no memory
+  allocation. Most of the gain comes from reading bit fields in big-endian
+  order. See [#592](https://github.com/xoolive/jet1090/pull/592) for details.
+
+### Comm-B decoding
+
+- Fix the value of `dte` in BDS 1,0, and of `reserved_data` in BDS 0,9: their
+  bytes were swapped.
+- In DF 20, only infer BDS 0,5 when both altitudes are available and equal. Two
+  missing altitudes were considered as equal. Type code 22 is now accepted.
+- In Rust, `infer_bds` returns no candidate for payloads shorter than 7 bytes.
+
 ## [0.10.0] - 2027-01-01
 
 ### Upgrade notes
