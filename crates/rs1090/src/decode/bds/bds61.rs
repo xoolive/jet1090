@@ -113,7 +113,7 @@ impl fmt::Display for AircraftStatus {
 ///   - 2 = ACAS RA Broadcast
 ///   - 3-7 = Reserved
 #[derive(Debug, PartialEq, Serialize, Deserialize, DekuRead, Copy, Clone)]
-#[deku(id_type = "u8", bits = "3")]
+#[deku(id_type = "u8", id_endian = "big", bits = "3")]
 #[serde(rename_all = "snake_case")]
 pub enum AircraftStatusType {
     /// Subtype 0: No information available
@@ -152,7 +152,7 @@ pub enum AircraftStatusType {
 ///   - 7 = Reserved
 #[derive(Debug, PartialEq, Serialize, Deserialize, DekuRead, Copy, Clone)]
 #[repr(u8)]
-#[deku(id_type = "u8", bits = "3")]
+#[deku(id_type = "u8", id_endian = "big", bits = "3")]
 #[serde(rename_all = "snake_case")]
 pub enum EmergencyState {
     /// No emergency condition
@@ -201,6 +201,7 @@ impl fmt::Display for EmergencyState {
 }
 
 #[derive(Debug, PartialEq, Eq, DekuRead, Copy, Clone)]
+#[deku(endian = "big")]
 pub struct OperationCodeSurface {
     #[deku(bits = "1")]
     pub poe: u8,

@@ -71,6 +71,7 @@ use serde::{Deserialize, Serialize};
     Debug, PartialEq, Serialize, Deserialize, DekuRead, Copy, Clone, Default,
 )]
 #[serde(tag = "bds", rename = "17")]
+#[deku(endian = "big")]
 pub struct CommonUsageGICBCapabilityReport {
     #[deku(bits = "1")]
     #[serde(skip_serializing_if = "is_false")]
@@ -214,9 +215,16 @@ pub struct CommonUsageGICBCapabilityReport {
     #[serde(skip)]
     pub reserved: u8,
 
-    #[deku(reader = "check_zeros(deku::reader)")]
+    #[deku(bits = 27, map = "check_zeros")]
     #[serde(skip)]
     pub check_flag: bool,
+}
+
+impl CommonUsageGICBCapabilityReport {
+    // The last 27 bits must be zero (check_zeros).
+    pub(crate) fn matches_payload(payload: &[u8; 7]) -> bool {
+        payload[3] & 7 == 0 && payload[4..] == [0; 3]
+    }
 }
 
 fn is_false(value: &bool) -> bool {
@@ -245,22 +253,11 @@ fn fail_if_false(value: bool) -> Result<bool, DekuError> {
     }
 }
 
-fn check_zeros<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
-    reader: &mut Reader<R>,
-) -> Result<bool, DekuError> {
-    for i in 0..=3 {
-        let value = u8::from_reader_with_ctx(
-            reader,
-            (
-                deku::ctx::Endian::Big,
-                deku::ctx::BitSize(if i == 0 { 3 } else { 8 }),
-            ),
-        )?;
-        if value != 0 {
-            return Err(DekuError::InvalidParam(
-                "BDS 1,7 must have all final bits set to 0".into(),
-            ));
-        }
+fn check_zeros(value: u32) -> Result<bool, DekuError> {
+    if value != 0 {
+        return Err(DekuError::InvalidParam(
+            "BDS 1,7 must have all final bits set to 0".into(),
+        ));
     }
     Ok(true)
 }

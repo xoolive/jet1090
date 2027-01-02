@@ -104,12 +104,12 @@ pub struct SelectedVerticalIntention {
             Err(DekuError::Assertion(\"Reserved bits must be 0\".into()))
         }
     }")]
-    #[deku(bits = 8)]
+    #[deku(bits = 8, endian = "big")]
     /// Reserved (bits 40-47): Per ICAO Doc 9871 Note 5  
     /// Must be all zeros. Assertion fails if non-zero.
     pub reserved: u8,
 
-    #[deku(bits = 1)]
+    #[deku(bits = 1, endian = "big")]
     #[serde(skip)]
     /// MCP/FCU Mode Status (bit 48): Per ICAO Doc 9871 Table A-2-64 Note 6  
     /// Indicates if mode bits (49-51) are populated:
@@ -117,17 +117,17 @@ pub struct SelectedVerticalIntention {
     ///   - true (1): Mode information deliberately provided
     pub mcp_status: bool,
 
-    #[deku(bits = 1)]
+    #[deku(bits = 1, endian = "big")]
     #[serde(skip)]
     /// VNAV Mode (bit 49): 0=not active, 1=active
     pub vnav_mode: bool,
 
-    #[deku(bits = 1)]
+    #[deku(bits = 1, endian = "big")]
     #[serde(skip)]
     /// Altitude Hold Mode (bit 50): 0=not active, 1=active
     pub alt_hold_mode: bool,
 
-    #[deku(bits = 1)]
+    #[deku(bits = 1, endian = "big")]
     #[serde(skip)]
     /// Approach Mode (bit 51): 0=not active, 1=active
     pub approach_mode: bool,
@@ -137,12 +137,12 @@ pub struct SelectedVerticalIntention {
             Err(DekuError::Assertion(\"Reserved bits must be 0\".into()))
         }
     }")]
-    #[deku(bits = 2)]
+    #[deku(bits = 2, endian = "big")]
     #[serde(skip)]
     /// Reserved (bits 52-53): Must be all zeros
     pub reserved1: u8,
 
-    #[deku(bits = 1)]
+    #[deku(bits = 1, endian = "big")]
     #[serde(skip)]
     /// Target Altitude Source Status (bit 54): Per ICAO Doc 9871 Table A-2-64  
     /// Indicates if source bits (55-56) are populated:
@@ -163,8 +163,15 @@ pub struct SelectedVerticalIntention {
     pub target_altitude_source: TargetSource,
 }
 
+impl SelectedVerticalIntention {
+    // Bits 40–47 and 52–53 are reserved, numbered from one.
+    pub(crate) fn matches_payload(payload: &[u8; 7]) -> bool {
+        payload[4] & 1 == 0 && payload[5] & 0xfe == 0 && payload[6] & 0x18 == 0
+    }
+}
+
 #[derive(Debug, PartialEq, Serialize, Deserialize, DekuRead, Clone)]
-#[deku(id_type = "u8", bits = "2")]
+#[deku(id_type = "u8", id_endian = "big", bits = "2")]
 pub enum TargetSource {
     #[deku(id = "0")]
     Unknown,
@@ -207,24 +214,13 @@ impl TargetSource {
 fn read_selected<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
     reader: &mut Reader<R>,
 ) -> Result<Option<u16>, DekuError> {
-    let status = bool::from_reader_with_ctx(
+    let Some(value) = super::read_with_status::<12>(
         reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(1)),
-    )?;
-    let value = u16::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(12)),
-    )?;
-
-    if !status {
-        if value != 0 {
-            return Err(DekuError::Assertion(
-                "Invalid selected_fms or mcp value".into(),
-            ));
-        } else {
-            return Ok(None);
-        }
-    }
+        "Invalid selected_fms or mcp value",
+    )?
+    else {
+        return Ok(None);
+    };
     let value = value * 16;
     // (encoded as a multiple of 16, but rounded to the closest 100 ft)
     let value = (value + 8) / 100 * 100;
@@ -269,22 +265,11 @@ fn read_selected<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
 fn read_qnh<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
     reader: &mut Reader<R>,
 ) -> Result<Option<f64>, DekuError> {
-    let status = bool::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(1)),
-    )?;
-    let value = u16::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(12)),
-    )?;
-
-    if !status {
-        if value != 0 {
-            return Err(DekuError::Assertion("Invalid QNH value".into()));
-        } else {
-            return Ok(None);
-        }
-    }
+    let Some(value) =
+        super::read_with_status::<12>(reader, "Invalid QNH value")?
+    else {
+        return Ok(None);
+    };
 
     let baro = value as f64 * 0.1 + 800.;
     // hard-reject: operational barometric

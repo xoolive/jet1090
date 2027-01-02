@@ -60,7 +60,7 @@ use std::fmt;
  */
 #[derive(Debug, PartialEq, Serialize, Deserialize, DekuRead, Clone)]
 pub struct AirborneVelocity {
-    #[deku(bits = "3")]
+    #[deku(bits = "3", endian = "big")]
     #[serde(skip)]
     /// Subtype (bits 6-8): Per ICAO Doc 9871 Table A-2-9a/b  
     /// Determines velocity encoding method:
@@ -74,7 +74,7 @@ pub struct AirborneVelocity {
     /// Supersonic encoding used if velocity exceeds 1,022 kt.
     pub subtype: u8,
 
-    #[deku(bits = "1")]
+    #[deku(bits = "1", endian = "big")]
     #[serde(skip)]
     /// Intent Change Flag (bit 9): Per ICAO Doc 9871 §A.2.3.5.3  
     /// Indicates change in aircraft intent (flight plan/trajectory):
@@ -85,7 +85,7 @@ pub struct AirborneVelocity {
     /// Intent change includes updates to selected altitude, heading, etc.
     pub intent_change: bool,
 
-    #[deku(bits = "1")]
+    #[deku(bits = "1", endian = "big")]
     #[serde(skip)]
     /// IFR Capability Flag (bit 10): Per ICAO Doc 9871 §A.2.3.5.4  
     /// Indicates ADS-B equipage level:
@@ -93,7 +93,7 @@ pub struct AirborneVelocity {
     ///   - true (1): Capable of ADS-B conflict detection and higher (Class A1+)
     pub ifr_capability: bool,
 
-    #[deku(bits = "3")]
+    #[deku(bits = "3", endian = "big")]
     #[serde(rename = "NACv")]
     /// Navigation Accuracy Category - Velocity (bits 11-13)  
     /// Per ICAO Doc 9871 Table A-2-9a: NUCᵣ (NACv in ADS-B v1+)  
@@ -153,7 +153,7 @@ pub struct AirborneVelocity {
     /// Sign bit determines direction: 0=climbing, 1=descending
     pub vertical_rate: Option<i16>,
 
-    #[deku(bits = "2")]
+    #[deku(bits = "2", endian = "big")]
     #[serde(skip)]
     /// Reserved (bits 47-48): Reserved for turn indicator (not implemented)
     pub reserved: u8,
@@ -233,13 +233,13 @@ pub enum AirborneVelocitySubType {
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, DekuRead, Clone)]
 pub struct ReservedVelocityData {
-    #[deku(bits = "22")]
+    #[deku(bits = "22", endian = "big")]
     pub reserved_data: u32,
 }
 
 #[derive(Debug, PartialEq, DekuRead, Copy, Clone)]
 #[repr(u8)]
-#[deku(id_type = "u8", bits = "1")]
+#[deku(id_type = "u8", id_endian = "big", bits = "1")]
 pub enum Sign {
     Positive = 0,
     Negative = 1,
@@ -387,7 +387,7 @@ fn ground_component(raw: u16, sign: Sign, subtype: u8) -> Option<f64> {
 /// Supersonic version (subtype 4) uses LSB=4 kt for airspeeds >1,022 kt.
 #[derive(Debug, PartialEq, DekuRead, Clone)]
 pub struct AirspeedSubsonicDecoding {
-    #[deku(bits = "1")]
+    #[deku(bits = "1", endian = "big")]
     /// Heading Status (bit 14): 0=not available, 1=available
     pub status_heading: bool,
 
@@ -469,7 +469,7 @@ impl<'de> Deserialize<'de> for AirspeedSubsonicDecoding {
 /// Note: Rare in practice as no operational supersonic airliners currently use ADS-B.
 #[derive(Debug, PartialEq, DekuRead, Clone)]
 pub struct AirspeedSupersonicDecoding {
-    #[deku(bits = "1")]
+    #[deku(bits = "1", endian = "big")]
     /// Heading Status (bit 14): 0=not available, 1=available
     pub status_heading: bool,
 
@@ -585,7 +585,7 @@ impl From<&AirspeedSupersonicDecoding> for AirspeedSerdeHelper {
 
 #[derive(Copy, Clone, Debug, PartialEq, DekuRead)]
 #[repr(u8)]
-#[deku(id_type = "u8", bits = "1")]
+#[deku(id_type = "u8", id_endian = "big", bits = "1")]
 pub enum AirspeedType {
     IAS = 0,
     TAS = 1,
@@ -606,7 +606,7 @@ impl fmt::Display for AirspeedType {
 
 #[derive(Copy, Clone, Debug, PartialEq, DekuRead)]
 #[repr(u8)]
-#[deku(id_type = "u8", bits = "1")]
+#[deku(id_type = "u8", id_endian = "big", bits = "1")]
 pub enum DirectionEW {
     WestToEast = 0,
     EastToWest = 1,
@@ -614,7 +614,7 @@ pub enum DirectionEW {
 
 #[derive(Copy, Clone, Debug, PartialEq, DekuRead)]
 #[repr(u8)]
-#[deku(id_type = "u8", bits = "1")]
+#[deku(id_type = "u8", id_endian = "big", bits = "1")]
 pub enum DirectionNS {
     SouthToNorth = 0,
     NorthToSouth = 1,
@@ -622,7 +622,7 @@ pub enum DirectionNS {
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, DekuRead, Copy, Clone)]
 #[repr(u8)]
-#[deku(id_type = "u8", bits = "1")]
+#[deku(id_type = "u8", id_endian = "big", bits = "1")]
 pub enum VerticalRateSource {
     /// Geometric source (GNSS or INS), DO-260B Table 2-27
     #[serde(rename = "GNSS")]

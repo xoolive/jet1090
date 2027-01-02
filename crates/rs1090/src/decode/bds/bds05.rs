@@ -58,6 +58,7 @@ pub struct AirbornePosition {
 
     #[deku(
         bits = "1",
+        endian = "big",
         map = "|v| -> Result<_, DekuError> {
             if tc < 19 { Ok(Some(v)) } else { Ok(None) }
         }"
@@ -88,7 +89,7 @@ pub struct AirbornePosition {
     ///   - TC 20-22: GNSS height (HAE - Height Above Ellipsoid)
     pub source: Source,
 
-    #[deku(bits = "1")]
+    #[deku(bits = "1", endian = "big")]
     /// Time Synchronization (bit 21): Per ICAO Doc 9871 §A.2.3.2.2.  
     /// Indicates whether time of applicability is synchronized with UTC time.
     ///   - false (T=0): Time not synchronized to UTC
@@ -132,6 +133,40 @@ pub struct AirbornePosition {
     pub longitude: Option<f64>,
 }
 
+impl AirbornePosition {
+    /// Decode a BDS 0,5 payload starting at its five-bit type code.
+    /// This reads a known register without applying Comm-B inference scores.
+    pub(in crate::decode) fn from_payload(
+        payload: &[u8],
+    ) -> Result<Self, DekuError> {
+        let mut reader = Reader::new(std::io::Cursor::new(payload));
+        let tc = u8::from_reader_with_ctx(
+            &mut reader,
+            (deku::ctx::Endian::Big, deku::ctx::BitSize(5)),
+        )?;
+        if !Self::accepts_type_code(tc) {
+            return Err(DekuError::Assertion(
+                format!(
+                    "Invalid typecode {tc} for BDS 0,5 (9 to 18 or 20 to 22)"
+                )
+                .into(),
+            ));
+        }
+        Self::from_reader_with_ctx(&mut reader, tc)
+    }
+
+    pub(crate) fn matches_df20(payload: &[u8; 7], altitude: i32) -> bool {
+        // Bits 9–20 hold AC12. Check it before decoding both CPR fields.
+        let ac12 = u16::from_be_bytes([payload[1], payload[2]]) >> 4;
+        Self::accepts_type_code(payload[0] >> 3)
+            && altitude_ft(ac12).ok().flatten() == Some(altitude)
+    }
+
+    pub(crate) fn accepts_type_code(tc: u8) -> bool {
+        matches!(tc, 9..=18 | 20..=22)
+    }
+}
+
 /// Decode altitude value encoded on 12 bits (bits 9-20)
 ///
 /// Per ICAO Annex 10 Volume IV §3.1.2.6.5.4 and DO-260B §2.2.5.1.5:
@@ -164,49 +199,37 @@ pub(crate) fn decode_ac12<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
         (deku::ctx::Endian::Big, deku::ctx::BitSize(12)),
     )?;
 
+    altitude_ft(num)
+}
+
+pub(in crate::decode) fn altitude_ft(
+    num: u16,
+) -> Result<Option<i32>, DekuError> {
     // Check for all-zeros: altitude not available (DO-260B §2.2.5.1.5)
     if num == 0 {
         return Ok(None);
     }
-
-    let q = num & 0x10;
-
-    if q > 0 {
-        // Q-bit encoding: 25 ft increments with -1000 ft offset
+    let altitude = if num & 0x10 != 0 {
         // Per Annex 10 Vol IV §3.1.2.6.5.4: altitude = (N × 25) - 1000 ft
-        // Extract N by removing Q-bit: N = bits[1-3,5-11,12]
+        // Extract N from AC12 bits 1-7 and 9-12 (MSB first), omitting Q.
         // This supports negative altitudes for below-sea-level airports
         let n = ((num & 0x0fe0) >> 1) | (num & 0x000f);
-        let altitude = i32::from(n) * 25 - 1000;
-        // hard-reject: no civil airliner operates above 50 000 ft; values
-        // higher than this almost certainly come from a phantom BDS 05
-        // candidate decoded from a different BDS payload.
-        #[cfg(feature = "bds-infer")]
-        if altitude > 50000 {
-            return Err(DekuError::Assertion(
-                format!("BDS 05 altitude {altitude} ft > 50 000 ft").into(),
-            ));
-        }
-        Ok(Some(altitude))
+        Some(i32::from(n) * 25 - 1000)
     } else {
         // Gillham code encoding: 100 ft resolution, legacy Mode C
-        // Uses Gray code with D1,D2,D4,A1,A2,A4,B1,B2,B4,C1,C2,C4 bit positions
-        // Already supports negative altitudes via gray2alt conversion
-        let mut n = ((num & 0x0fc0) << 1) | (num & 0x003f);
-        n = decode_id13(n);
-        if let Ok(n) = gray2alt(n) {
-            let altitude = n * 100;
-            #[cfg(feature = "bds-infer")]
-            if altitude > 50000 {
-                return Err(DekuError::Assertion(
-                    format!("BDS 05 altitude {altitude} ft > 50 000 ft").into(),
-                ));
-            }
-            Ok(Some(altitude))
-        } else {
-            Ok(None)
-        }
+        // Gray code digits: D2,D4,A1,A2,A4,B1,B2,B4,C1,C2,C4 (D1 is Q).
+        // Restore the missing M bit for the 13-bit Gillham decoder.
+        let code = ((num & 0x0fc0) << 1) | (num & 0x003f);
+        gray2alt(decode_id13(code)).ok().map(|n| n * 100)
+    };
+    // Reject implausibly high altitudes to reduce false BDS 0,5 candidates.
+    #[cfg(feature = "bds-infer")]
+    if let Some(alt) = altitude.filter(|&alt| alt > 50_000) {
+        return Err(DekuError::Assertion(
+            format!("BDS 05 altitude {alt} ft > 50 000 ft").into(),
+        ));
     }
+    Ok(altitude)
 }
 
 fn read_source(tc: u8) -> Result<Source, DekuError> {
@@ -238,7 +261,7 @@ impl fmt::Display for AirbornePosition {
     Debug, PartialEq, Eq, Serialize, Deserialize, DekuRead, Copy, Clone, Default,
 )]
 #[repr(u8)]
-#[deku(id_type = "u8", bits = "2")]
+#[deku(id_type = "u8", id_endian = "big", bits = "2")]
 /// Surveillance Status (bits 6-7): Indicates emergency/alert conditions.  
 /// Per ICAO Doc 9871 Table A-2-6:
 ///   - 0 = No condition

@@ -29,13 +29,13 @@
 //!     ratio). The candidate is rejected when the combined score falls
 //!     below [`density::DENSITY_THRESHOLD`] (default `−3.0`).
 //!   - Strict capability-bit constraints from ICAO Doc 9871 on BDS 17 / 18.
-//!   - The candidate set in [`infer_bds`] also includes BDS 06 / 08 / 09 /
-//!     61 / 62.
 //!
 //! * **Minimal (`--no-default-features`)** — baseline strategy. Only
 //!   reserved bits, status-bit consistency and spec-mandated value ranges
 //!   are enforced; the relaxed capability bits on BDS 17 / 18 are
-//!   accepted; BDS 06 / 08 / 09 / 61 / 62 are excluded from [`infer_bds`].
+//!   accepted.
+//!
+//! Both modes exclude BDS 06 / 08 / 09 / 61 / 62 from [`infer_bds`].
 //!
 //! Decoder bug-fixes (BDS 05 / 06 / 08 5-bit offset, BDS 10 prepend, BDS 21
 //! dash-placeholder mapping, BDS 17 `bds20` accepting 0, BDS 44 temperature
@@ -88,6 +88,55 @@ use self::bds65::AircraftOperationStatus;
 use deku::{DekuContainerRead, DekuError, DekuReader};
 use serde::Serialize;
 use std::fmt;
+
+// A clear status bit requires all data bits (including sign) to be zero.
+fn valid_status(field: u64, data_bits: usize) -> bool {
+    field == 0 || field >= 1 << data_bits
+}
+
+/// Read a status bit followed by N data bits, including any sign bit.
+/// Missing values must have an entirely clear data field.
+fn read_with_status<const N: usize>(
+    reader: &mut deku::reader::Reader<
+        impl deku::no_std_io::Read + deku::no_std_io::Seek,
+    >,
+    invalid: &'static str,
+) -> Result<Option<u16>, DekuError> {
+    use deku::ctx::{BitSize, Endian};
+    const {
+        assert!(N > 0 && N < 16);
+    }
+    let field =
+        u16::from_reader_with_ctx(reader, (Endian::Big, BitSize(N + 1)))?;
+    if field == 0 {
+        Ok(None)
+    } else if !valid_status(u64::from(field), N) {
+        Err(DekuError::Assertion(invalid.into()))
+    } else {
+        Ok(Some(field & ((1 << N) - 1)))
+    }
+}
+
+// Keep the sign separate because some fields reserve values of the
+// remaining bits regardless of sign (track rate and vertical rate).
+struct SignedField {
+    negative: bool,
+    value: u16,
+}
+
+fn read_signed_with_status<const N: usize>(
+    reader: &mut deku::reader::Reader<
+        impl deku::no_std_io::Read + deku::no_std_io::Seek,
+    >,
+    invalid: &'static str,
+) -> Result<Option<SignedField>, DekuError> {
+    let sign_bit = 1 << (N - 1);
+    let raw = read_with_status::<N>(reader, invalid)?;
+    Ok(raw.map(|raw| SignedField {
+        negative: raw & sign_bit != 0,
+        value: raw & (sign_bit - 1),
+    }))
+}
 
 /// Error type for BDS decoding operations
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -197,12 +246,24 @@ pub enum DecodedBds {
     Bds65(AircraftOperationStatus),
 }
 
-/// Extract the Type Code (TC) from the first 5 bits of payload
-fn extract_tc(payload: &[u8]) -> u8 {
-    if payload.is_empty() {
-        return 0;
+// Keep rejected scores cheap during inference. Only explicit decoders
+// and enabled debug logs need the diagnostic text.
+#[cfg(not(feature = "bds-infer"))]
+pub(super) type RejectedScore = std::convert::Infallible;
+
+#[cfg(feature = "bds-infer")]
+pub(super) struct RejectedScore(f64);
+
+#[cfg(feature = "bds-infer")]
+impl fmt::Display for RejectedScore {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "combined score {:.2} below threshold {:.1}",
+            self.0,
+            density::DENSITY_THRESHOLD
+        )
     }
-    payload[0] >> 3
 }
 
 /// Apply the combined density + cross-field score gate to a successfully
@@ -221,9 +282,9 @@ fn extract_tc(payload: &[u8]) -> u8 {
 /// cross-field penalty are accepted unconditionally (no signal). Without
 /// `bds-infer`, this function is the identity.
 #[inline]
-pub(crate) fn validate_score_gate(
+pub(super) fn validate_score_gate(
     decoded: &DecodedBds,
-) -> Result<(), DecodingError> {
+) -> Result<(), RejectedScore> {
     #[cfg(feature = "bds-infer")]
     {
         let mean = density::density_score(decoded);
@@ -233,10 +294,7 @@ pub(crate) fn validate_score_gate(
         }
         let score = mean.unwrap_or(0.0) + pen;
         if score < density::DENSITY_THRESHOLD {
-            Err(DecodingError::DecodingFailed(format!(
-                "combined score {score:.2} below threshold {:.1}",
-                density::DENSITY_THRESHOLD
-            )))
+            Err(RejectedScore(score))
         } else {
             Ok(())
         }
@@ -248,168 +306,107 @@ pub(crate) fn validate_score_gate(
     }
 }
 
-fn apply_score_gate(
-    result: Result<DecodedBds, DecodingError>,
-) -> Result<DecodedBds, DecodingError> {
-    match result {
-        Ok(decoded) => validate_score_gate(&decoded).map(|()| decoded),
-        Err(e) => Err(e),
-    }
+fn read_after_tc<'a, C: Copy, T: DekuReader<'a, C>>(
+    payload: &'a [u8],
+    ctx: C,
+) -> Result<T, DekuError> {
+    let mut reader = deku::reader::Reader::new(std::io::Cursor::new(payload));
+    u8::from_reader_with_ctx(
+        &mut reader,
+        (deku::ctx::Endian::Big, deku::ctx::BitSize(5)),
+    )?;
+    T::from_reader_with_ctx(&mut reader, ctx)
 }
 
-/// Attempt to decode the BDS payload based on the BDS code
-/// Returns None if decoding fails or BDS type is not supported
+/// Decode a register with a known BDS code, including surface status.
+/// Use [`decode_bds`] for the
+/// narrower Comm-B subtype policy.
 pub fn decode_payload(
     payload: &[u8],
     bds_code: u8,
 ) -> Result<DecodedBds, DecodingError> {
-    let result = match bds_code {
+    apply_score_gate(decode_register(payload, bds_code)?)
+}
+
+fn decode_register(
+    payload: &[u8],
+    bds_code: u8,
+) -> Result<DecodedBds, DecodingError> {
+    let tc = payload.first().copied().unwrap_or_default() >> 3;
+    let require_tc = |valid, expected: &str| {
+        if valid {
+            Ok(())
+        } else {
+            Err(DecodingError::TypeCodeMismatch {
+                bds_code,
+                received_tc: tc,
+                expected_tc: expected.to_string(),
+            })
+        }
+    };
+    Ok(match bds_code {
         0x05 => {
-            let tc = extract_tc(payload);
-            if !((9..=18).contains(&tc) || (20..=22).contains(&tc)) {
-                return Err(DecodingError::TypeCodeMismatch {
-                    bds_code,
-                    received_tc: tc,
-                    expected_tc: "9-18, 20-22".to_string(),
-                });
-            }
-            let mut reader =
-                deku::reader::Reader::new(std::io::Cursor::new(payload));
-            reader.skip_bits(5, deku::ctx::Order::Msb0)?;
-            AirbornePosition::from_reader_with_ctx(&mut reader, tc)
-                .map(DecodedBds::Bds05)
-                .map_err(|e| DecodingError::DecodingFailed(e.to_string()))
+            require_tc(AirbornePosition::accepts_type_code(tc), "9-18, 20-22")?;
+            read_after_tc(payload, tc).map(DecodedBds::Bds05)
         }
         0x06 => {
-            let tc = extract_tc(payload);
-            if !(5..=8).contains(&tc) {
-                return Err(DecodingError::TypeCodeMismatch {
-                    bds_code,
-                    received_tc: tc,
-                    expected_tc: "5-8".to_string(),
-                });
-            }
-            let mut reader =
-                deku::reader::Reader::new(std::io::Cursor::new(payload));
-            reader.skip_bits(5, deku::ctx::Order::Msb0)?;
-            SurfacePosition::from_reader_with_ctx(&mut reader, tc)
-                .map(DecodedBds::Bds06)
-                .map_err(|e| DecodingError::DecodingFailed(e.to_string()))
+            require_tc((5..=8).contains(&tc), "5-8")?;
+            read_after_tc(payload, tc).map(DecodedBds::Bds06)
         }
         0x08 => {
-            let tc = extract_tc(payload);
-            if !(1..=4).contains(&tc) {
-                return Err(DecodingError::TypeCodeMismatch {
-                    bds_code,
-                    received_tc: tc,
-                    expected_tc: "1-4".to_string(),
-                });
-            }
-            let mut reader =
-                deku::reader::Reader::new(std::io::Cursor::new(payload));
-            reader.skip_bits(5, deku::ctx::Order::Msb0)?;
-            Bds08AircraftIdentification::from_reader_with_ctx(&mut reader, tc)
-                .map(DecodedBds::Bds08)
-                .map_err(|e| DecodingError::DecodingFailed(e.to_string()))
+            require_tc((1..=4).contains(&tc), "1-4")?;
+            read_after_tc(payload, tc).map(DecodedBds::Bds08)
         }
         0x09 => {
-            let tc = extract_tc(payload);
-            if tc != 19 {
-                return Err(DecodingError::TypeCodeMismatch {
-                    bds_code,
-                    received_tc: tc,
-                    expected_tc: "19".to_string(),
-                });
-            }
-            AirborneVelocity::from_bytes((payload, 5))
-                .map(|(_, decoded)| DecodedBds::Bds09(decoded))
-                .map_err(|e| DecodingError::DecodingFailed(e.to_string()))
+            require_tc(tc == 19, "19")?;
+            read_after_tc(payload, ()).map(DecodedBds::Bds09)
         }
         0x10 => DataLinkCapability::from_bytes((payload, 0))
-            .map(|(_, decoded)| DecodedBds::Bds10(decoded))
-            .map_err(|e| DecodingError::DecodingFailed(e.to_string())),
+            .map(|(_, decoded)| DecodedBds::Bds10(decoded)),
         0x17 => CommonUsageGICBCapabilityReport::from_bytes((payload, 0))
-            .map(|(_, decoded)| DecodedBds::Bds17(decoded))
-            .map_err(|e| DecodingError::DecodingFailed(e.to_string())),
+            .map(|(_, decoded)| DecodedBds::Bds17(decoded)),
         0x18 => GICBCapabilityReportPart1::from_bytes((payload, 0))
-            .map(|(_, decoded)| DecodedBds::Bds18(decoded))
-            .map_err(|e| DecodingError::DecodingFailed(e.to_string())),
+            .map(|(_, decoded)| DecodedBds::Bds18(decoded)),
         0x19 => GICBCapabilityReportPart2::from_bytes((payload, 0))
-            .map(|(_, decoded)| DecodedBds::Bds19(decoded))
-            .map_err(|e| DecodingError::DecodingFailed(e.to_string())),
+            .map(|(_, decoded)| DecodedBds::Bds19(decoded)),
         0x20 => Bds20AircraftIdentification::from_bytes((payload, 0))
-            .map(|(_, decoded)| DecodedBds::Bds20(decoded))
-            .map_err(|e| DecodingError::DecodingFailed(e.to_string())),
+            .map(|(_, decoded)| DecodedBds::Bds20(decoded)),
         0x21 => {
             AircraftAndAirlineRegistrationMarkings::from_bytes((payload, 0))
                 .map(|(_, decoded)| DecodedBds::Bds21(decoded))
-                .map_err(|e| DecodingError::DecodingFailed(e.to_string()))
         }
         0x30 => ACASResolutionAdvisory::from_bytes((payload, 0))
-            .map(|(_, decoded)| DecodedBds::Bds30(decoded))
-            .map_err(|e| DecodingError::DecodingFailed(e.to_string())),
+            .map(|(_, decoded)| DecodedBds::Bds30(decoded)),
         0x40 => SelectedVerticalIntention::from_bytes((payload, 0))
-            .map(|(_, decoded)| DecodedBds::Bds40(decoded))
-            .map_err(|e| DecodingError::DecodingFailed(e.to_string())),
+            .map(|(_, decoded)| DecodedBds::Bds40(decoded)),
         0x44 => MeteorologicalRoutineAirReport::from_bytes((payload, 0))
-            .map(|(_, decoded)| DecodedBds::Bds44(decoded))
-            .map_err(|e| DecodingError::DecodingFailed(e.to_string())),
+            .map(|(_, decoded)| DecodedBds::Bds44(decoded)),
         0x45 => MeteorologicalHazardReport::from_bytes((payload, 0))
-            .map(|(_, decoded)| DecodedBds::Bds45(decoded))
-            .map_err(|e| DecodingError::DecodingFailed(e.to_string())),
+            .map(|(_, decoded)| DecodedBds::Bds45(decoded)),
         0x50 => TrackAndTurnReport::from_bytes((payload, 0))
-            .map(|(_, decoded)| DecodedBds::Bds50(decoded))
-            .map_err(|e| DecodingError::DecodingFailed(e.to_string())),
+            .map(|(_, decoded)| DecodedBds::Bds50(decoded)),
         0x60 => HeadingAndSpeedReport::from_bytes((payload, 0))
-            .map(|(_, decoded)| DecodedBds::Bds60(decoded))
-            .map_err(|e| DecodingError::DecodingFailed(e.to_string())),
+            .map(|(_, decoded)| DecodedBds::Bds60(decoded)),
         0x61 => {
-            let tc = extract_tc(payload);
-            if tc != 28 {
-                return Err(DecodingError::TypeCodeMismatch {
-                    bds_code,
-                    received_tc: tc,
-                    expected_tc: "28".to_string(),
-                });
-            }
-            AircraftStatus::from_bytes((payload, 5))
-                .map(|(_, decoded)| DecodedBds::Bds61(decoded))
-                .map_err(|e| DecodingError::DecodingFailed(e.to_string()))
+            require_tc(tc == 28, "28")?;
+            read_after_tc(payload, ()).map(DecodedBds::Bds61)
         }
         0x62 => {
-            let tc = extract_tc(payload);
-            if tc != 29 {
-                return Err(DecodingError::TypeCodeMismatch {
-                    bds_code,
-                    received_tc: tc,
-                    expected_tc: "29".to_string(),
-                });
-            }
-            TargetStateAndStatusInformation::from_bytes((payload, 5))
-                .map(|(_, decoded)| DecodedBds::Bds62(decoded))
-                .map_err(|e| DecodingError::DecodingFailed(e.to_string()))
+            require_tc(tc == 29, "29")?;
+            read_after_tc(payload, ()).map(DecodedBds::Bds62)
         }
         0x65 => {
-            let tc = extract_tc(payload);
-            if tc != 31 {
-                return Err(DecodingError::TypeCodeMismatch {
-                    bds_code,
-                    received_tc: tc,
-                    expected_tc: "31".to_string(),
-                });
-            }
-            AircraftOperationStatus::from_bytes((payload, 5))
-                .map(|(_, decoded)| DecodedBds::Bds65(decoded))
-                .map_err(|e| DecodingError::DecodingFailed(e.to_string()))
+            require_tc(tc == 31, "31")?;
+            read_after_tc(payload, ()).map(DecodedBds::Bds65)
         }
-        _ => Err(DecodingError::InvalidBdsCode(bds_code)),
-    };
-    apply_score_gate(result)
+        _ => return Err(DecodingError::InvalidBdsCode(bds_code)),
+    }?)
 }
 
 /// Decode a BDS payload with a required BDS code (strict decoding)
 ///
-/// This function requires the caller to specify which BDS code to decode.
+/// Only airborne status is accepted for BDS 6,5. Use [`decode_payload`]
+/// when the register is known independently, as in CAT48.
 /// It validates that:
 /// 1. The BDS code is supported
 /// 2. The payload's Type Code (TC) matches the expected range for that BDS
@@ -432,7 +429,6 @@ pub fn decode_bds(
     payload: &[u8],
     bds_code: u8,
 ) -> Result<DecodedBds, DecodingError> {
-    // Validate payload is not empty
     if payload.is_empty() {
         return Err(DecodingError::PayloadTooShort {
             expected: 1,
@@ -440,171 +436,44 @@ pub fn decode_bds(
         });
     }
 
-    let result = match bds_code {
-        0x05 => {
-            let tc = extract_tc(payload);
-            if !((9..=18).contains(&tc) || (20..=22).contains(&tc)) {
-                return Err(DecodingError::TypeCodeMismatch {
-                    bds_code,
-                    received_tc: tc,
-                    expected_tc: "9-18, 20-22".to_string(),
-                });
-            }
-            let mut reader =
-                deku::reader::Reader::new(std::io::Cursor::new(payload));
-            reader.skip_bits(5, deku::ctx::Order::Msb0)?;
-            AirbornePosition::from_reader_with_ctx(&mut reader, tc)
-                .map(DecodedBds::Bds05)
-                .map_err(|e| DecodingError::DecodingFailed(e.to_string()))
+    // CAT48 can explicitly name a surface register. Standalone inference
+    // only considers the airborne subtype to limit false matches.
+    if bds_code == 0x65 && payload[0] >> 3 == 31 {
+        let subtype = payload[0] & 7;
+        if subtype != 0 {
+            return Err(DecodingError::DecodingFailed(format!(
+                "BDS 65 subtype {subtype} rejected (only Airborne / subtype 0 accepted)"
+            )));
         }
-        0x06 => {
-            let tc = extract_tc(payload);
-            if !(5..=8).contains(&tc) {
-                return Err(DecodingError::TypeCodeMismatch {
-                    bds_code,
-                    received_tc: tc,
-                    expected_tc: "5-8".to_string(),
-                });
-            }
-            let mut reader =
-                deku::reader::Reader::new(std::io::Cursor::new(payload));
-            reader.skip_bits(5, deku::ctx::Order::Msb0)?;
-            SurfacePosition::from_reader_with_ctx(&mut reader, tc)
-                .map(DecodedBds::Bds06)
-                .map_err(|e| DecodingError::DecodingFailed(e.to_string()))
-        }
-        0x08 => {
-            let tc = extract_tc(payload);
-            if !(1..=4).contains(&tc) {
-                return Err(DecodingError::TypeCodeMismatch {
-                    bds_code,
-                    received_tc: tc,
-                    expected_tc: "1-4".to_string(),
-                });
-            }
-            let mut reader =
-                deku::reader::Reader::new(std::io::Cursor::new(payload));
-            reader.skip_bits(5, deku::ctx::Order::Msb0)?;
-            Bds08AircraftIdentification::from_reader_with_ctx(&mut reader, tc)
-                .map(DecodedBds::Bds08)
-                .map_err(|e| DecodingError::DecodingFailed(e.to_string()))
-        }
-        0x09 => {
-            let tc = extract_tc(payload);
-            if tc != 19 {
-                return Err(DecodingError::TypeCodeMismatch {
-                    bds_code,
-                    received_tc: tc,
-                    expected_tc: "19".to_string(),
-                });
-            }
-            AirborneVelocity::from_bytes((payload, 5))
-                .map(|(_, decoded)| DecodedBds::Bds09(decoded))
-                .map_err(|e| DecodingError::DecodingFailed(e.to_string()))
-        }
-        0x10 => DataLinkCapability::from_bytes((payload, 0))
-            .map(|(_, decoded)| DecodedBds::Bds10(decoded))
-            .map_err(|e| DecodingError::DecodingFailed(e.to_string())),
-        0x17 => CommonUsageGICBCapabilityReport::from_bytes((payload, 0))
-            .map(|(_, decoded)| DecodedBds::Bds17(decoded))
-            .map_err(|e| DecodingError::DecodingFailed(e.to_string())),
-        0x18 => GICBCapabilityReportPart1::from_bytes((payload, 0))
-            .map(|(_, decoded)| DecodedBds::Bds18(decoded))
-            .map_err(|e| DecodingError::DecodingFailed(e.to_string())),
-        0x19 => GICBCapabilityReportPart2::from_bytes((payload, 0))
-            .map(|(_, decoded)| DecodedBds::Bds19(decoded))
-            .map_err(|e| DecodingError::DecodingFailed(e.to_string())),
-        0x20 => Bds20AircraftIdentification::from_bytes((payload, 0))
-            .map(|(_, decoded)| DecodedBds::Bds20(decoded))
-            .map_err(|e| DecodingError::DecodingFailed(e.to_string())),
-        0x21 => {
-            AircraftAndAirlineRegistrationMarkings::from_bytes((payload, 0))
-                .map(|(_, decoded)| DecodedBds::Bds21(decoded))
-                .map_err(|e| DecodingError::DecodingFailed(e.to_string()))
-        }
-        0x30 => ACASResolutionAdvisory::from_bytes((payload, 0))
-            .map(|(_, decoded)| DecodedBds::Bds30(decoded))
-            .map_err(|e| DecodingError::DecodingFailed(e.to_string())),
-        0x40 => SelectedVerticalIntention::from_bytes((payload, 0))
-            .map(|(_, decoded)| DecodedBds::Bds40(decoded))
-            .map_err(|e| DecodingError::DecodingFailed(e.to_string())),
-        0x44 => MeteorologicalRoutineAirReport::from_bytes((payload, 0))
-            .map(|(_, decoded)| DecodedBds::Bds44(decoded))
-            .map_err(|e| DecodingError::DecodingFailed(e.to_string())),
-        0x45 => MeteorologicalHazardReport::from_bytes((payload, 0))
-            .map(|(_, decoded)| DecodedBds::Bds45(decoded))
-            .map_err(|e| DecodingError::DecodingFailed(e.to_string())),
-        0x50 => TrackAndTurnReport::from_bytes((payload, 0))
-            .map(|(_, decoded)| DecodedBds::Bds50(decoded))
-            .map_err(|e| DecodingError::DecodingFailed(e.to_string())),
-        0x60 => HeadingAndSpeedReport::from_bytes((payload, 0))
-            .map(|(_, decoded)| DecodedBds::Bds60(decoded))
-            .map_err(|e| DecodingError::DecodingFailed(e.to_string())),
-        0x61 => {
-            let tc = extract_tc(payload);
-            if tc != 28 {
-                return Err(DecodingError::TypeCodeMismatch {
-                    bds_code,
-                    received_tc: tc,
-                    expected_tc: "28".to_string(),
-                });
-            }
-            AircraftStatus::from_bytes((payload, 5))
-                .map(|(_, decoded)| DecodedBds::Bds61(decoded))
-                .map_err(|e| DecodingError::DecodingFailed(e.to_string()))
-        }
-        0x62 => {
-            let tc = extract_tc(payload);
-            if tc != 29 {
-                return Err(DecodingError::TypeCodeMismatch {
-                    bds_code,
-                    received_tc: tc,
-                    expected_tc: "29".to_string(),
-                });
-            }
-            TargetStateAndStatusInformation::from_bytes((payload, 5))
-                .map(|(_, decoded)| DecodedBds::Bds62(decoded))
-                .map_err(|e| DecodingError::DecodingFailed(e.to_string()))
-        }
-        0x65 => {
-            let tc = extract_tc(payload);
-            if tc != 31 {
-                return Err(DecodingError::TypeCodeMismatch {
-                    bds_code,
-                    received_tc: tc,
-                    expected_tc: "31".to_string(),
-                });
-            }
-            // Restrict BDS 65 inference to the Airborne Status Message
-            // (subtype 0). Surface (subtype 1) and Reserved (subtypes 2-7)
-            // are rejected here because, in the absence of an interrogation
-            // context, accepting them inflates the false-positive rate when
-            // BDS 65 is tried as a hypothesis on arbitrary Comm-B payloads.
-            // Subtype is the 3-bit field immediately following the 5-bit TC,
-            // i.e. the lower 3 bits of payload[0].
-            let subtype = payload[0] & 0b111;
-            if subtype != 0 {
-                return Err(DecodingError::DecodingFailed(format!(
-                    "BDS 65 subtype {subtype} rejected (only Airborne / subtype 0 accepted)"
-                )));
-            }
-            AircraftOperationStatus::from_bytes((payload, 5))
-                .map(|(_, decoded)| DecodedBds::Bds65(decoded))
-                .map_err(|e| DecodingError::DecodingFailed(e.to_string()))
-        }
-        _ => Err(DecodingError::InvalidBdsCode(bds_code)),
-    };
-    apply_score_gate(result)
+    }
+    apply_score_gate(decode_register(payload, bds_code)?)
+}
+
+fn apply_score_gate(decoded: DecodedBds) -> Result<DecodedBds, DecodingError> {
+    #[cfg(feature = "bds-infer")]
+    validate_score_gate(&decoded)
+        .map_err(|e| DecodingError::DecodingFailed(e.to_string()))?;
+    Ok(decoded)
+}
+
+// The first two fields have opposite widths in BDS 5,0 and 6,0.
+// Both reports end with the same three 11-bit fields.
+pub(super) fn matches_bds50_or_60(buf: &[u8; 7]) -> bool {
+    let tail =
+        u64::from_be_bytes([0, 0, 0, buf[2], buf[3], buf[4], buf[5], buf[6]]);
+    [0, 11, 22]
+        .into_iter()
+        .all(|shift| valid_status((tail >> shift) & 0x7ff, 10))
 }
 
 /// Infer possible BDS codes from a Comm-B payload (inference mode)
 ///
 /// This function attempts to decode the payload as multiple BDS codes and returns
 /// only those that succeed. This is used in Comm-B contexts where the BDS code
-/// is not directly available, following the DF20/DF21 inference pattern.
+/// is not directly available.
 ///
 /// # Arguments
-/// * `payload` - The Comm-B data field (typically 7 bytes)
+/// * `payload` - First seven bytes of the Comm-B data field. Short fields yield no candidates.
 /// * `icao24` - Optional ICAO 24-bit aircraft address, used to validate BDS 2,1
 ///   registration strings against the country-prefix pattern inferred from the
 ///   address range. Pass `None` when the address is not available.
@@ -620,65 +489,62 @@ pub fn decode_bds(
 /// // Returns all BDS codes that successfully decode this payload
 /// ```
 pub fn infer_bds(payload: &[u8], icao24: Option<u32>) -> Vec<DecodedBds> {
-    if payload.is_empty() {
+    let Some(buf) = payload.first_chunk::<7>() else {
         return Vec::new();
-    }
+    };
 
     let mut results = Vec::new();
+    let candidates = super::commb::DF20DataSelector::candidates(
+        *buf,
+        super::commb::Inference::Standalone,
+    );
+    if let Some(position) = candidates.bds05 {
+        let candidate = DecodedBds::Bds05(position);
+        if validate_score_gate(&candidate).is_ok() {
+            results.push(candidate);
+        }
+    }
 
-    // Try all supported BDS codes in order
-    let candidates: &[u8] = &[
-        0x05, 0x10, 0x17, 0x18, 0x19, 0x20, 0x21, 0x30, 0x40, 0x44, 0x45, 0x50,
-        0x60, 0x65,
-    ];
-    for bds_code in candidates {
-        if let Ok(decoded) = decode_bds(payload, *bds_code) {
-            // icao24-aware registration validation for BDS 2,1.
-            // Rejects phantom BDS 2,1 candidates whose decoded registration
-            // does not match any of the four structural buckets for the
-            // country inferred from the aircraft's ICAO address range.
-            #[cfg(feature = "bds-infer")]
-            if let (DecodedBds::Bds21(ref bds21), Some(addr)) =
-                (&decoded, icao24)
-            {
-                if let Some(reg) = &bds21.aircraft_registration {
-                    if !bds21::validate_registration(reg, addr) {
-                        continue;
-                    }
-                }
+    macro_rules! collect_candidate {
+        ($field:ident, $variant:ident) => {
+            if let Some(value) = candidates.$field {
+                results.push(DecodedBds::$variant(value));
             }
-            results.push(decoded);
+        };
+    }
+    collect_candidate!(bds10, Bds10);
+    collect_candidate!(bds17, Bds17);
+    collect_candidate!(bds18, Bds18);
+    collect_candidate!(bds19, Bds19);
+    collect_candidate!(bds20, Bds20);
+    collect_candidate!(bds21, Bds21);
+    collect_candidate!(bds30, Bds30);
+    collect_candidate!(bds40, Bds40);
+    collect_candidate!(bds44, Bds44);
+    collect_candidate!(bds45, Bds45);
+    collect_candidate!(bds50, Bds50);
+    collect_candidate!(bds60, Bds60);
+
+    // BDS 6,5 is excluded from DF20/21 inference due to false
+    // positives from BDS 5,0 and 6,0.
+    if buf[0] == 0xf8 {
+        if let Ok(status) = decode_bds(buf, 0x65) {
+            results.push(status);
         }
     }
 
-    // Winner-take-all.
-    // Prefer BDS 1,0 / 2,0 / 3,0 with their mandatory byte-header prefixes
-    // (0x10 / 0x20 / 0x30). This is an inference heuristic: unheadered
-    // register layouts can also match those bytes. BDS 2,1 is deliberately excluded from
-    // this tier: registration validation helps, but registration-looking
-    // phantoms are still common enough that they must not evict other
-    // surviving candidates.
     #[cfg(feature = "bds-infer")]
-    {
-        let has_winner = results.iter().any(|d| {
-            matches!(
-                d,
-                DecodedBds::Bds10(_)
-                    | DecodedBds::Bds20(_)
-                    | DecodedBds::Bds30(_)
-            )
+    if let Some(addr) = icao24 {
+        results.retain(|d| match d {
+            DecodedBds::Bds21(markings) => markings
+                .aircraft_registration
+                .as_deref()
+                .is_none_or(|reg| bds21::validate_registration(reg, addr)),
+            _ => true,
         });
-        if has_winner {
-            results.retain(|d| {
-                matches!(
-                    d,
-                    DecodedBds::Bds10(_)
-                        | DecodedBds::Bds20(_)
-                        | DecodedBds::Bds30(_)
-                )
-            });
-        }
     }
+    #[cfg(not(feature = "bds-infer"))]
+    let _ = icao24;
 
     results
 }

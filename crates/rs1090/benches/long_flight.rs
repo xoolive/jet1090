@@ -1,96 +1,98 @@
-use std::io::{BufRead, BufReader, Cursor, Read};
+use std::collections::BTreeMap;
+use std::hint::black_box;
 
-use criterion::{criterion_group, criterion_main, Criterion, Throughput};
+use criterion::{
+    criterion_group, criterion_main, Criterion, SamplingMode, Throughput,
+};
 use rayon::prelude::*;
-use rs1090::prelude::*;
+use rs1090::decode::{bds::infer_bds, commb::MessageProcessor};
+use rs1090::prelude::{DekuContainerRead, Message};
 
-const FLIGHT_CSV: &str = include_str!("../data/long_flight.csv");
+fn decode(frame: &[u8]) {
+    let result = Message::from_bytes((frame, 0));
+    black_box(&result);
+}
 
-fn first_lines(n: usize) {
-    for line in FLIGHT_CSV.lines().take(n) {
-        let mut parts = line.split(',');
-        let _ts = parts.next().unwrap().parse::<f64>().expect("not a float");
-        let msg = parts.next().unwrap();
-        let hex = &mut msg.to_string()[18..].to_string();
-        let bytes = hex::decode(hex).unwrap();
-        let (_, _msg) = Message::from_bytes((&bytes, 0)).unwrap();
+fn long_flight(c: &mut Criterion) {
+    let mut bytes = Vec::new();
+    let mut ranges = Vec::new();
+    for line in include_str!("../data/long_flight.csv").lines() {
+        let (_, beast) = line.split_once(',').unwrap();
+        let payload = &beast[18..];
+        let start = bytes.len();
+        let end = start + payload.len() / 2;
+        bytes.resize(end, 0);
+        hex::decode_to_slice(payload, &mut bytes[start..end]).unwrap();
+        ranges.push(start..end);
     }
-}
-
-struct ChunkedLines<'a> {
-    reader: BufReader<Cursor<&'a str>>,
-    chunk_size: usize,
-}
-
-impl<'a> ChunkedLines<'a> {
-    fn new(content: &'a str, chunk_size: usize) -> Self {
-        let cursor = Cursor::new(content);
-        let reader = BufReader::new(cursor);
-        ChunkedLines { reader, chunk_size }
+    let mixed: Vec<_> = ranges.into_iter().map(|r| &bytes[r]).collect();
+    assert!(!mixed.is_empty());
+    for &frame in &mixed {
+        Message::from_bytes((frame, 0)).unwrap();
     }
-}
 
-impl Iterator for ChunkedLines<'_> {
-    type Item = Vec<String>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let mut chunk = Vec::with_capacity(self.chunk_size);
-        for line in self.reader.by_ref().lines().take(self.chunk_size) {
-            match line {
-                Ok(line) => chunk.push(line),
-                Err(_) => return None,
-            }
-        }
-        if chunk.is_empty() {
-            None
-        } else {
-            Some(chunk)
-        }
-    }
-}
-
-fn long_flight() -> Vec<Vec<Message>> {
-    let chunks: Vec<_> = ChunkedLines::new(FLIGHT_CSV, 1000).collect();
-
-    chunks
-        .par_iter()
-        .map(|lines| {
-            let mut res = Vec::with_capacity(1000);
-            for line in lines {
-                let mut parts = line.split(',');
-
-                let _ts =
-                    parts.next().unwrap().parse::<f64>().expect("not a float");
-                let msg = parts.next().unwrap();
-                let hex = &mut msg.to_string()[18..].to_string();
-                let bytes = hex::decode(hex).unwrap();
-                let (_, msg) = Message::from_bytes((&bytes, 0)).unwrap();
-                res.push(msg);
-            }
-            res
-        })
-        .collect()
-}
-
-fn bench_file(c: &mut Criterion) {
-    let mut group = c.benchmark_group("linear");
-    let n = 1_000;
-    group.throughput(Throughput::Elements(n));
-    group.bench_function(format!("{n} lines"), |b| {
-        b.iter(|| first_lines(n as usize))
+    let mut group = c.benchmark_group("long_flight");
+    group.sampling_mode(SamplingMode::Flat);
+    group.sample_size(20);
+    group.throughput(Throughput::Elements(mixed.len() as u64));
+    group.bench_function("mixed", |b| {
+        b.iter(|| mixed.iter().copied().for_each(decode))
     });
-    group.finish();
+    group.bench_function("parallel", |b| {
+        b.iter(|| mixed.par_iter().copied().for_each(decode))
+    });
 
-    let mut group = c.benchmark_group("parallel");
-    group.throughput(Throughput::Elements(172432)); // number of lines
-    group.bench_function("rayon", |b| {
+    for (name, formats) in [
+        ("short", &[0, 4, 5, 11][..]),
+        ("df16", &[16]),
+        ("df17", &[17]),
+        ("df18", &[18]),
+    ] {
+        let subset: Vec<_> = mixed
+            .iter()
+            .copied()
+            .filter(|frame| formats.contains(&(frame[0] >> 3)))
+            .collect();
+        assert!(!subset.is_empty(), "empty long_flight subset {name}");
+        group.throughput(Throughput::Elements(subset.len() as u64));
+        group.bench_function(name, |b| {
+            b.iter(|| subset.iter().copied().for_each(decode))
+        });
+    }
+
+    let commb: Vec<_> = mixed
+        .iter()
+        .copied()
+        .filter(|frame| matches!(frame[0] >> 3, 20 | 21))
+        .collect();
+    assert!(!commb.is_empty());
+    group.throughput(Throughput::Elements(commb.len() as u64));
+    group.bench_function("commb", |b| {
+        b.iter(|| commb.iter().copied().for_each(decode))
+    });
+    let payloads: Vec<_> = commb.iter().map(|frame| &frame[4..11]).collect();
+    group.bench_function("infer_bds", |b| {
         b.iter(|| {
-            let res = long_flight();
-            let _ = res; // force the actual evaluation
+            for &payload in &payloads {
+                black_box(infer_bds(payload, None));
+            }
+        })
+    });
+
+    let mut aircraft = BTreeMap::new();
+    group.bench_function("commb_decode_and_sanitize", |b| {
+        b.iter(|| {
+            for &frame in &commb {
+                let (_, mut message) = Message::from_bytes((frame, 0)).unwrap();
+                MessageProcessor::new(&mut message, &mut aircraft)
+                    .sanitize_commb()
+                    .finish();
+                black_box(&message);
+            }
         })
     });
     group.finish();
 }
 
-criterion_group!(benches, bench_file);
+criterion_group!(benches, long_flight);
 criterion_main!(benches);

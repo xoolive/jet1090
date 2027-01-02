@@ -114,7 +114,12 @@ pub struct TargetStateAndStatusInformation {
     ///   - 2-3 = Reserved
     ///
     /// DO-260B compliant systems must transmit subtype=1.
-    #[deku(bits = "2")]
+    // Bit 8 is the SIL supplement. Only the two subtype bits are exposed.
+    #[deku(
+        bits = "3",
+        endian = "big",
+        map = "|v: u8| Ok::<_, DekuError>(v >> 1)"
+    )]
     #[serde(skip)]
     pub subtype: u8,
 
@@ -126,7 +131,6 @@ pub struct TargetStateAndStatusInformation {
     ///
     /// Set to 0 if no valid altitude data available.  
     /// Note: Many aircraft only provide MCP/FCU altitude, not FMS altitude.
-    #[deku(pad_bits_before = "1")]
     #[serde(rename = "source")]
     pub alt_source: AltSource,
 
@@ -187,7 +191,7 @@ pub struct TargetStateAndStatusInformation {
     /// Encoding:
     ///   - 0 = heading data not available or invalid
     ///   - 1 = heading data available and valid
-    #[deku(bits = "1")]
+    #[deku(bits = "1", endian = "big")]
     #[serde(skip)]
     pub heading_status: bool,
 
@@ -217,7 +221,7 @@ pub struct TargetStateAndStatusInformation {
     /// Navigation Accuracy Category - Position.  
     /// 4-bit value indicating horizontal position accuracy.  
     /// Values 0-15, higher values indicate better accuracy.
-    #[deku(bits = "4")]
+    #[deku(bits = "4", endian = "big")]
     #[serde(rename = "NACp")]
     pub nac_p: u8,
 
@@ -226,14 +230,14 @@ pub struct TargetStateAndStatusInformation {
     /// Encoding:
     ///   - 0 = barometric altitude not cross-checked with another source
     ///   - 1 = barometric altitude cross-checked with another pressure source
-    #[deku(bits = "1")]
+    #[deku(bits = "1", endian = "big")]
     pub nic_baro: bool,
 
     /// SIL (bits 45-46): Per DO-260B §2.2.3.2.7.1.3.10  
     /// Source Integrity Level (2 bits).  
     /// Probability basis determined by SIL Supplement (bit 8).  
     /// Values 0-3, higher values indicate better integrity.
-    #[deku(bits = "2")]
+    #[deku(bits = "2", endian = "big")]
     #[serde(skip)]
     pub sil: u8,
 
@@ -244,7 +248,7 @@ pub struct TargetStateAndStatusInformation {
     ///   - 1 = mode flags valid
     ///
     /// Note: TCAS operational flag is always valid regardless of this bit.
-    #[deku(bits = "1")]
+    #[deku(bits = "1", endian = "big")]
     #[serde(skip)]
     pub mode_status: bool,
 
@@ -257,6 +261,7 @@ pub struct TargetStateAndStatusInformation {
     /// Returns None if mode_status = 0.
     #[deku(
         bits = "1",
+        endian = "big",
         map = "|val: bool| -> Result<_, DekuError> {
             if *mode_status {Ok(Some(val))} else {Ok(None)}
         }"
@@ -273,6 +278,7 @@ pub struct TargetStateAndStatusInformation {
     /// Returns None if mode_status = 0.
     #[deku(
         bits = "1",
+        endian = "big",
         map = "|val: bool| -> Result<_, DekuError> {
             if *mode_status {Ok(Some(val))} else {Ok(None)}
         }"
@@ -289,6 +295,7 @@ pub struct TargetStateAndStatusInformation {
     /// Returns None if mode_status = 0.
     #[deku(
         bits = "1",
+        endian = "big",
         map = "|val: bool| -> Result<_, DekuError> {
             if *mode_status {Ok(Some(val))} else {Ok(None)}
         }"
@@ -298,7 +305,7 @@ pub struct TargetStateAndStatusInformation {
 
     /// IMF (bit 51): Per DO-260B §2.2.3.2.7.1.3.15  
     /// Reserved for ADS-R (Automatic Dependent Surveillance-Rebroadcast) flag.
-    #[deku(bits = "1")]
+    #[deku(bits = "1", endian = "big")]
     #[serde(skip)]
     pub imf: bool,
 
@@ -311,6 +318,7 @@ pub struct TargetStateAndStatusInformation {
     /// Returns None if mode_status = 0.
     #[deku(
         bits = "1",
+        endian = "big",
         map = "|val: bool| -> Result<_, DekuError> {
             if *mode_status {Ok(Some(val))} else {Ok(None)}
         }"
@@ -325,7 +333,7 @@ pub struct TargetStateAndStatusInformation {
     ///   - 1 = TCAS/ACAS operational
     ///
     /// Note: This flag is ALWAYS valid, regardless of mode_status bit.
-    #[deku(bits = "1")]
+    #[deku(bits = "1", endian = "big")]
     pub tcas_operational: bool,
 
     /// LNAV Mode Engaged (bit 54): Per DO-260B §2.2.3.2.7.1.3.18  
@@ -335,14 +343,13 @@ pub struct TargetStateAndStatusInformation {
     ///   - 1 = LNAV mode engaged
     ///
     /// Returns None if mode_status = 0.
+    // Bits 55–56 are reserved, leaving LNAV in the high bit.
     #[deku(
-        bits = "1",
-        map = "|val: bool| -> Result<_, DekuError> {
-            if *mode_status {Ok(Some(val))} else {Ok(None)}
-        }"
+        bits = "3",
+        endian = "big",
+        map = "|v: u8| Ok::<_, DekuError>(mode_status.then_some(v & 4 != 0))"
     )]
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[deku(pad_bits_after = "2")]
     pub lnav_mode: Option<bool>,
 }
 
@@ -398,7 +405,7 @@ impl fmt::Display for TargetStateAndStatusInformation {
 /// Selected Altitude Source: Per DO-260B §2.2.3.2.7.1.3.2
 /// Indicates the source of the selected altitude data.
 #[derive(Copy, Clone, Debug, Serialize, Deserialize, PartialEq, DekuRead)]
-#[deku(id_type = "u8", bits = "1")]
+#[deku(id_type = "u8", id_endian = "big", bits = "1")]
 pub enum AltSource {
     /// Mode Control Panel / Flight Control Unit
     /// Manual altitude selection by pilot via MCP/FCU panel.

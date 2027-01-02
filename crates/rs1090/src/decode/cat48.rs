@@ -35,9 +35,12 @@
 //! | 27 | SP | Special Purpose Field | Explicit |
 //! | 28 | RE | Reserved Expansion Field | Explicit |
 
+#[cfg(feature = "bds-infer")]
+use super::bds::infer_bds;
 use super::bds::{
-    bds08::callsign_read, decode_payload, infer_bds, DecodedBds, DecodingError,
+    bds08::callsign_read, decode_payload, DecodedBds, DecodingError,
 };
+#[cfg(feature = "bds-infer")]
 use super::cpr::Position;
 use super::ICAO;
 use deku::prelude::*;

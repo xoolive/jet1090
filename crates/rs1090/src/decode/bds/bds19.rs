@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
     Debug, PartialEq, Serialize, Deserialize, DekuRead, Copy, Clone, Default,
 )]
 #[serde(tag = "bds", rename = "19")]
+#[deku(endian = "big")]
 pub struct GICBCapabilityReportPart2 {
     #[deku(bits = "1", map = "fail_if_true")]
     #[serde(skip_serializing_if = "is_false")]
@@ -197,6 +198,13 @@ pub struct GICBCapabilityReportPart2 {
     #[deku(bits = "1", map = "fail_if_true")]
     #[serde(skip_serializing_if = "is_false")]
     pub bds39: bool,
+}
+
+impl GICBCapabilityReportPart2 {
+    // The first eight capability bits are prohibited in both modes.
+    pub(crate) fn matches_payload(payload: &[u8; 7]) -> bool {
+        payload[0] == 0
+    }
 }
 
 fn is_false(value: &bool) -> bool {

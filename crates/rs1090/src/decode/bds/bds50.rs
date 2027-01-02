@@ -158,42 +158,63 @@ pub struct TrackAndTurnReport {
     pub true_airspeed: Option<u16>,
 }
 
+#[cfg(feature = "bds-infer")]
+const MAX_ROLL_DEG: f64 = 45.;
+#[cfg(feature = "bds-infer")]
+const TAS_KT: std::ops::RangeInclusive<u16> = 80..=600;
+
+fn roll_degrees(negative: bool, value: u16) -> f64 {
+    let signed = i32::from(value) - i32::from(negative) * 512;
+    f64::from(signed) * 45. / 256.
+}
+
+impl TrackAndTurnReport {
+    // Called after matches_bds50_or_60 has checked the three shared
+    // status/value pairs, including the status bit of TAS.
+    pub(crate) fn matches_roll_track_and_tas(buf: &[u8; 7]) -> bool {
+        let prefix =
+            u32::from_be_bytes([0, buf[0], buf[1], buf[2]]) as u64 >> 1;
+        let roll = prefix >> 12;
+        if !super::valid_status(roll, 10)
+            || !super::valid_status(prefix & 0xfff, 11)
+        {
+            return false;
+        }
+        #[cfg(feature = "bds-infer")]
+        {
+            // The final 11 bits are status and TAS in two-knot steps.
+            let tas = u16::from_be_bytes([buf[5], buf[6]]) & 0x7ff;
+            if tas != 0 && !TAS_KT.contains(&((tas & 0x3ff) * 2)) {
+                return false;
+            }
+            if roll_degrees(roll & 0x200 != 0, roll as u16 & 0x1ff).abs()
+                > MAX_ROLL_DEG
+            {
+                return false;
+            }
+        }
+        true
+    }
+}
+
 fn read_roll<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
     reader: &mut Reader<R>,
 ) -> Result<Option<f64>, DekuError> {
-    let status = bool::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(1)),
-    )?;
-    let sign = u8::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(1)),
-    )?;
-    let value = u16::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(9)),
-    )?;
-
-    if !status {
-        if (sign != 0) | (value != 0) {
-            return Err(DekuError::Assertion(
-                "Non-null value with invalid status: roll angle".into(),
-            ));
-        } else {
-            return Ok(None);
-        }
-    }
-
-    let roll = if sign > 0 {
-        (value as f64 - 512.) * 45. / 256.
-    } else {
-        value as f64 * 45. / 256.
+    let Some(super::SignedField { negative, value }) =
+        super::read_signed_with_status::<10>(
+            reader,
+            "Non-null value with invalid status: roll angle",
+        )?
+    else {
+        return Ok(None);
     };
+
+    let roll = roll_degrees(negative, value);
     // hard-reject: |roll| > 45° is outside the civil-airliner envelope
     // (typical bank limit is 30°, hard limit around 35–67° depending on
     // aircraft / configuration).
     #[cfg(feature = "bds-infer")]
-    if roll.abs() > 45. {
+    if roll.abs() > MAX_ROLL_DEG {
         return Err(DekuError::Assertion(
             format!("Roll angle: abs({roll}) > 45").into(),
         ));
@@ -204,30 +225,16 @@ fn read_roll<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
 fn read_track<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
     reader: &mut Reader<R>,
 ) -> Result<Option<f64>, DekuError> {
-    let status = bool::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(1)),
-    )?;
-    let sign = u8::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(1)),
-    )?;
-    let value = u16::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(10)),
-    )?;
+    let Some(super::SignedField { negative, value }) =
+        super::read_signed_with_status::<11>(
+            reader,
+            "Non-null value with invalid status: track angle",
+        )?
+    else {
+        return Ok(None);
+    };
 
-    if !status {
-        if (sign != 0) | (value != 0) {
-            return Err(DekuError::Assertion(
-                "Non-null value with invalid status: track angle".into(),
-            ));
-        } else {
-            return Ok(None);
-        }
-    }
-
-    let value = if sign == 1 {
+    let value = if negative {
         value as i16 - 1024
     } else {
         value as i16
@@ -243,24 +250,13 @@ fn read_track<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
 fn read_groundspeed<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
     reader: &mut Reader<R>,
 ) -> Result<Option<u16>, DekuError> {
-    let status = bool::from_reader_with_ctx(
+    let Some(value) = super::read_with_status::<10>(
         reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(1)),
-    )?;
-    let value = u16::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(10)),
-    )?;
-
-    if !status {
-        if value != 0 {
-            return Err(DekuError::Assertion(
-                "Non-null value with invalid status: groundspeed".into(),
-            ));
-        } else {
-            return Ok(None);
-        }
-    }
+        "Non-null value with invalid status: groundspeed",
+    )?
+    else {
+        return Ok(None);
+    };
 
     let gs = value * 2;
     // hard-reject: groundspeed > 700 kt is outside the civil-airliner envelope.
@@ -276,34 +272,20 @@ fn read_groundspeed<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
 fn read_rate<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
     reader: &mut Reader<R>,
 ) -> Result<Option<f64>, DekuError> {
-    let status = bool::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(1)),
-    )?;
-    let sign = u8::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(1)),
-    )?;
-    let value = u16::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(9)),
-    )?;
-
-    if !status {
-        if (sign != 0) | (value != 0) {
-            return Err(DekuError::Assertion(
-                "Non-null value with invalid status: track rate".into(),
-            ));
-        } else {
-            return Ok(None);
-        }
-    }
+    let Some(super::SignedField { negative, value }) =
+        super::read_signed_with_status::<10>(
+            reader,
+            "Non-null value with invalid status: track rate",
+        )?
+    else {
+        return Ok(None);
+    };
 
     if value == 0b111111111 {
         return Ok(None);
     }
 
-    let value = if sign == 1 {
+    let value = if negative {
         value as i16 - 512
     } else {
         value as i16
@@ -316,24 +298,13 @@ fn read_rate<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
 fn read_tas<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
     reader: &mut Reader<R>,
 ) -> Result<Option<u16>, DekuError> {
-    let status = bool::from_reader_with_ctx(
+    let Some(value) = super::read_with_status::<10>(
         reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(1)),
-    )?;
-    let value = u16::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(10)),
-    )?;
-
-    if !status {
-        if value != 0 {
-            return Err(DekuError::Assertion(
-                "Non-null value with invalid status: true air speed".into(),
-            ));
-        } else {
-            return Ok(None);
-        }
-    }
+        "Non-null value with invalid status: true air speed",
+    )?
+    else {
+        return Ok(None);
+    };
 
     let tas = value * 2;
 
@@ -342,7 +313,7 @@ fn read_tas<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
     // TAS must be encoded with the status bit cleared and decoded as None.
     // TAS > 600 kt is outside the civil-airliner envelope.
     #[cfg(feature = "bds-infer")]
-    if !(80..=600).contains(&tas) {
+    if !TAS_KT.contains(&tas) {
         return Err(DekuError::Assertion(
             format!("TAS value: {tas} outside [80, 600]").into(),
         ));

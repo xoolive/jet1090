@@ -132,12 +132,12 @@ pub struct DataLinkCapability {
     ///   - 1 = extract next register in sequence
     ///
     /// If bit 9 = 1 in register 1,6, this is an error condition.
-    #[deku(bits = "1")]
+    #[deku(bits = "1", endian = "big")]
     pub config: bool,
 
     /// Reserved (bits 10-14): Per ICAO Doc 9871 Table A-2-16  
     /// Must be 0.
-    #[deku(bits = "5", map = "fail_if_not0")]
+    #[deku(bits = "5", endian = "big", map = "fail_if_not0")]
     #[serde(skip)]
     pub reserved: u8,
 
@@ -146,7 +146,7 @@ pub struct DataLinkCapability {
     /// Encoding:
     ///   - 0 = does not support BDS overlay
     ///   - 1 = supports BDS overlay capability
-    #[deku(bits = "1")]
+    #[deku(bits = "1", endian = "big")]
     pub ovc: bool,
 
     /// ACAS Operating (bit 16): Per ICAO Doc 9871 Table A-2-16  
@@ -154,7 +154,7 @@ pub struct DataLinkCapability {
     /// Encoding:
     ///   - 0 = ACAS not operating
     ///   - 1 = ACAS operating
-    #[deku(bits = "1")]
+    #[deku(bits = "1", endian = "big")]
     pub acas: bool,
 
     /// Mode S Subnetwork Version Number (bits 17-23): Per ICAO Doc 9871 Table A-2-16  
@@ -167,7 +167,7 @@ pub struct DataLinkCapability {
     ///   - 4 = ICAO Doc 9871 (Ed 1), RTCA DO-181D, EUROCAE ED-73C
     ///   - 5 = ICAO Doc 9871 (Ed 2), RTCA DO-181E, EUROCAE ED-73E
     ///   - >5 = Reserved for future use
-    #[deku(bits = "7")]
+    #[deku(bits = "7", endian = "big")]
     pub subnet: u8,
 
     /// Transponder Enhanced Protocol Indicator (bit 24): Per ICAO Doc 9871 Table A-2-16  
@@ -175,7 +175,7 @@ pub struct DataLinkCapability {
     /// Encoding:
     ///   - 0 = Level 2 to 4 transponder
     ///   - 1 = Level 5 transponder (enhanced protocol)
-    #[deku(bits = "1")]
+    #[deku(bits = "1", endian = "big")]
     pub level5: bool,
 
     /// Mode S Specific Services Capability (bit 25): Per ICAO Doc 9871 Table A-2-16  
@@ -186,7 +186,7 @@ pub struct DataLinkCapability {
     ///
     /// When set to 1, particular capability reports shall be checked.  
     /// Note: Registers 0,2; 0,3; 0,4; 1,0; 1,7-1,C; 2,0; 3,0 don't affect this bit.
-    #[deku(bits = "1")]
+    #[deku(bits = "1", endian = "big")]
     pub mode_s: bool,
 
     /// Uplink ELM Average Throughput Capability (bits 26-28): Per ICAO Doc 9871 Table A-2-16  
@@ -200,14 +200,14 @@ pub struct DataLinkCapability {
     ///   - 5 = 16 UELM segments in 60 ms
     ///   - 6 = 16 UELM segments in 30 ms
     ///   - 7 = Reserved
-    #[deku(bits = "3")]
+    #[deku(bits = "3", endian = "big")]
     #[serde(skip)]
     pub uplink: u8,
 
     /// Downlink ELM Throughput Capability (bits 29-32): Per ICAO Doc 9871 Table A-2-16  
     /// 4-bit field indicating maximum number of ELM segments  
     /// transponder can deliver in response to single interrogation (UF=24).
-    #[deku(bits = "4")]
+    #[deku(bits = "4", endian = "big")]
     #[serde(skip)]
     pub downlink: u8,
 
@@ -218,7 +218,7 @@ pub struct DataLinkCapability {
     ///   - 1 = identification capability available
     ///
     /// Set by transponder if data comes through separate interface (not ADLP).
-    #[deku(bits = "1")]
+    #[deku(bits = "1", endian = "big")]
     pub identification: bool,
 
     /// Squitter Capability Subfield (bit 34): Per ICAO Doc 9871 Table A-2-16  
@@ -228,7 +228,7 @@ pub struct DataLinkCapability {
     ///   - 1 = both BDS 0,5 and 0,6 updated in past 9-11 seconds
     ///
     /// Registers 0,5 and 0,6 = Extended Squitter airborne/surface position.
-    #[deku(bits = "1")]
+    #[deku(bits = "1", endian = "big")]
     pub squitter: bool,
 
     /// Surveillance Identifier Code (bit 35): Per ICAO Doc 9871 Table A-2-16  
@@ -236,13 +236,13 @@ pub struct DataLinkCapability {
     /// Encoding:
     ///   - 0 = no surveillance identifier code capability
     ///   - 1 = surveillance identifier code capability
-    #[deku(bits = "1")]
+    #[deku(bits = "1", endian = "big")]
     pub sic: bool,
 
     /// Common Usage GICB Capability Report (bit 36): Per ICAO Doc 9871 Table A-2-16  
     /// Toggled each time register 1,7 (common usage GICB capability) changes.  
     /// Register 1,7 sampled at approximately 1 minute intervals.
-    #[deku(bits = "1")]
+    #[deku(bits = "1", endian = "big")]
     pub gicb: bool,
 
     /// ACAS Hybrid Surveillance (bit 37): Per ICAO Doc 9871 Table A-2-16  
@@ -250,7 +250,7 @@ pub struct DataLinkCapability {
     /// Encoding:
     ///   - 0 = hybrid surveillance not fitted or not operational
     ///   - 1 = hybrid surveillance fitted and operational
-    #[deku(bits = "1")]
+    #[deku(bits = "1", endian = "big")]
     pub acas_hybrid: bool,
 
     /// ACAS Resolution Advisory (bit 38): Per ICAO Doc 9871 Table A-2-16  
@@ -258,7 +258,7 @@ pub struct DataLinkCapability {
     /// Encoding:
     ///   - 0 = ACAS generating TAs only
     ///   - 1 = ACAS generating both TAs and RAs
-    #[deku(bits = "1")]
+    #[deku(bits = "1", endian = "big")]
     pub acas_ra: bool,
 
     /// ACAS RTCA Version (bits 39-40): Per ICAO Doc 9871 Table A-2-16  
@@ -268,7 +268,7 @@ pub struct DataLinkCapability {
     ///   - 1 = RTCA/DO-185-A
     ///   - 2 = RTCA/DO-185-B
     ///   - 3 = Reserved
-    #[deku(bits = "2")]
+    #[deku(bits = "2", endian = "big")]
     #[serde(skip)]
     pub acas_rtca: u8,
 
@@ -276,8 +276,17 @@ pub struct DataLinkCapability {
     /// 16-bit array indicating support status of DTE sub-addresses 0-15.  
     /// Each bit (MSB to LSB) represents DTE subaddress 0 to 15.  
     /// On-board DTE status sampled at approximately 1 minute intervals.
-    #[deku(bits = "16")]
+    #[deku(bits = "16", endian = "big")]
     pub dte: u16,
+}
+
+impl DataLinkCapability {
+    const CODE: u8 = 0x10;
+
+    // Bits 10–14 are reserved.
+    pub(crate) fn matches_payload(payload: &[u8; 7]) -> bool {
+        payload[0] == Self::CODE && payload[1] & 0x7c == 0
+    }
 }
 
 fn fail_if_not0(value: u8) -> Result<u8, DekuError> {
@@ -290,7 +299,7 @@ fn fail_if_not0(value: u8) -> Result<u8, DekuError> {
     }
 }
 fn fail_if_not10(value: u8) -> Result<u8, DekuError> {
-    if value == 0x10 {
+    if value == DataLinkCapability::CODE {
         Ok(value)
     } else {
         Err(DekuError::Assertion(

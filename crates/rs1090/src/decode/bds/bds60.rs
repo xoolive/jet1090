@@ -191,33 +191,35 @@ pub struct HeadingAndSpeedReport {
     pub inertial_vertical_velocity: Option<i16>,
 }
 
+#[cfg(feature = "bds-infer")]
+const MAX_IAS_KT: u16 = 500;
+
+impl HeadingAndSpeedReport {
+    pub(crate) fn matches_prefix(buf: &[u8; 7]) -> bool {
+        let prefix =
+            u32::from_be_bytes([0, buf[0], buf[1], buf[2]]) as u64 >> 1;
+        let ias = prefix & 0x7ff;
+        #[cfg(feature = "bds-infer")]
+        if (ias as u16 & 0x3ff) > MAX_IAS_KT {
+            return false;
+        }
+        super::valid_status(prefix >> 11, 11) && super::valid_status(ias, 10)
+    }
+}
+
 fn read_heading<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
     reader: &mut Reader<R>,
 ) -> Result<Option<f64>, DekuError> {
-    let status = bool::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(1)),
-    )?;
-    let sign = u8::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(1)),
-    )?;
-    let value = u16::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(10)),
-    )?;
+    let Some(super::SignedField { negative, value }) =
+        super::read_signed_with_status::<11>(
+            reader,
+            "Non-null value with invalid status: heading",
+        )?
+    else {
+        return Ok(None);
+    };
 
-    if !status {
-        if (sign != 0) | (value != 0) {
-            return Err(DekuError::Assertion(
-                "Non-null value with invalid status: heading".into(),
-            ));
-        } else {
-            return Ok(None);
-        }
-    }
-
-    let value = if sign == 1 {
+    let value = if negative {
         value as i16 - 1024
     } else {
         value as i16
@@ -233,28 +235,17 @@ fn read_heading<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
 fn read_ias<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
     reader: &mut Reader<R>,
 ) -> Result<Option<u16>, DekuError> {
-    let status = bool::from_reader_with_ctx(
+    let Some(value) = super::read_with_status::<10>(
         reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(1)),
-    )?;
-    let value = u16::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(10)),
-    )?;
-
-    if !status {
-        if value != 0 {
-            return Err(DekuError::Assertion(
-                "Non-null value with invalid status: IAS".into(),
-            ));
-        } else {
-            return Ok(None);
-        }
-    }
+        "Non-null value with invalid status: IAS",
+    )?
+    else {
+        return Ok(None);
+    };
 
     // hard-reject: IAS > 500 kt is outside the civil-airliner envelope.
     #[cfg(feature = "bds-infer")]
-    if value > 500 {
+    if value > MAX_IAS_KT {
         return Err(DekuError::Assertion(
             format!("IAS value {value} > 500").into(),
         ));
@@ -265,24 +256,13 @@ fn read_ias<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
 fn read_mach<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
     reader: &mut Reader<R>,
 ) -> Result<Option<f64>, DekuError> {
-    let status = bool::from_reader_with_ctx(
+    let Some(value) = super::read_with_status::<10>(
         reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(1)),
-    )?;
-    let value = u16::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(10)),
-    )?;
-
-    if !status {
-        if value != 0 {
-            return Err(DekuError::Assertion(
-                "Non-null value with invalid status: Mach".into(),
-            ));
-        } else {
-            return Ok(None);
-        }
-    }
+        "Non-null value with invalid status: Mach",
+    )?
+    else {
+        return Ok(None);
+    };
 
     let mach = value as f64 * 2.048 / 512.;
 
@@ -300,34 +280,20 @@ fn read_vertical<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
     reader: &mut Reader<R>,
     check_range: bool,
 ) -> Result<Option<i16>, DekuError> {
-    let status = bool::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(1)),
-    )?;
-    let sign = u8::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(1)),
-    )?;
-    let value = u16::from_reader_with_ctx(
-        reader,
-        (deku::ctx::Endian::Big, deku::ctx::BitSize(9)),
-    )?;
-
-    if !status {
-        if (sign != 0) | (value != 0) {
-            return Err(DekuError::Assertion(
-                "Non-null value with invalid status: vertical rate".into(),
-            ));
-        } else {
-            return Ok(None);
-        }
-    }
+    let Some(super::SignedField { negative, value }) =
+        super::read_signed_with_status::<10>(
+            reader,
+            "Non-null value with invalid status: vertical rate",
+        )?
+    else {
+        return Ok(None);
+    };
 
     if (value == 0) | (value == 511) {
         // all zeros or all ones
         return Ok(Some(0));
     }
-    let value = if sign == 1 {
+    let value = if negative {
         (value as i16 - 512) * 32
     } else {
         value as i16 * 32

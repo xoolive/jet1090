@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, DekuRead, Copy, Clone)]
 #[serde(tag = "bds", rename = "18")]
+#[deku(endian = "big")]
 pub struct GICBCapabilityReportPart1 {
     #[deku(bits = "1", map = "fail_if_true")]
     #[serde(skip_serializing_if = "is_false")]
@@ -207,6 +208,17 @@ pub struct GICBCapabilityReportPart1 {
     #[deku(bits = "1", map = "fail_if_true")]
     #[serde(skip_serializing_if = "is_false")]
     pub bds01: bool,
+}
+
+impl GICBCapabilityReportPart1 {
+    // Only BDS 3,5 can be set in the first byte, and only in minimal mode.
+    pub(crate) fn matches_payload(payload: &[u8; 7]) -> bool {
+        if cfg!(feature = "bds-infer") {
+            payload[0] == 0
+        } else {
+            payload[0] & 0xef == 0
+        }
+    }
 }
 
 fn is_false(value: &bool) -> bool {

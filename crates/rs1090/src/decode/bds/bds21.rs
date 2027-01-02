@@ -1,5 +1,7 @@
 use deku::prelude::*;
+#[cfg(feature = "bds-infer")]
 use once_cell::sync::Lazy;
+#[cfg(feature = "bds-infer")]
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use tracing::{debug, trace};
@@ -65,6 +67,7 @@ use crate::data::patterns::PATTERNS;
     Debug, PartialEq, Serialize, Deserialize, DekuRead, Clone, Default,
 )]
 #[serde(tag = "bds", rename = "21")]
+#[deku(endian = "big")]
 pub struct AircraftAndAirlineRegistrationMarkings {
     #[deku(bits = "1")]
     #[serde(skip)]
@@ -115,30 +118,47 @@ fn is_dash_placeholder(c: u8) -> bool {
     c == 0 || c == 32 || c == 45
 }
 
+impl AircraftAndAirlineRegistrationMarkings {
+    /// The last 13 bits must have clear status and two placeholder characters.
+    pub(crate) fn matches_airline_suffix(payload: &[u8; 7]) -> bool {
+        let suffix = u16::from_be_bytes([payload[5], payload[6]]);
+        suffix & 0x1000 == 0
+            && is_dash_placeholder(((suffix >> 6) & 0x3f) as u8)
+            && is_dash_placeholder((suffix & 0x3f) as u8)
+    }
+}
+
+fn read_registration<R: deku::no_std_io::Read + deku::no_std_io::Seek>(
+    reader: &mut Reader<R>,
+    count: usize,
+) -> Result<String, DekuError> {
+    let bits = u64::from_reader_with_ctx(
+        reader,
+        (deku::ctx::Endian::Big, deku::ctx::BitSize(count * 6)),
+    )?;
+    let mut encoded = String::new();
+    for index in (0..count).rev() {
+        let code = ((bits >> (index * 6)) & 0x3f) as u8;
+        let letter = CHAR_LOOKUP[code as usize] as char;
+        trace!("Reading letter {}", letter);
+        // Strip national-dash placeholders (space / null / 45) so the decoded
+        // string is the dash-less registration (e.g. "B 2487", "B\x002487"
+        // and "B-2487" all decode to "B2487"). Downstream callers can re-insert
+        // the dash from the icao24 range (see patterns.json).
+        if !is_dash_placeholder(code) {
+            encoded.push(letter);
+        }
+    }
+    Ok(encoded)
+}
+
 pub fn aircraft_registration_read<
     R: deku::no_std_io::Read + deku::no_std_io::Seek,
 >(
     reader: &mut Reader<R>,
     status: bool,
 ) -> Result<Option<String>, DekuError> {
-    let mut chars = vec![];
-    for _ in 0..=6 {
-        let c = u8::from_reader_with_ctx(reader, deku::ctx::BitSize(6))?;
-        trace!("Reading letter {}", CHAR_LOOKUP[c as usize] as char);
-        // Strip national-dash placeholders (space / null / 45) so the decoded
-        // string is the dash-less registration (e.g. "B 2487", "B\x002487"
-        // and "B-2487" all decode to "B2487"). Downstream callers can re-insert
-        // the dash from the icao24 range (see patterns.json).
-        if !is_dash_placeholder(c) {
-            chars.push(c);
-        }
-    }
-
-    let all_zeros = chars.is_empty();
-    let encoded = chars
-        .into_iter()
-        .map(|b| CHAR_LOOKUP[b as usize] as char)
-        .collect::<String>();
+    let encoded = read_registration(reader, 7)?;
     debug!("Decoded registration: {}", encoded);
 
     if status {
@@ -158,7 +178,7 @@ pub fn aircraft_registration_read<
             ));
         }
         Ok(Some(encoded))
-    } else if all_zeros {
+    } else if encoded.is_empty() {
         Ok(None)
     } else {
         Err(DekuError::Assertion(
@@ -176,29 +196,15 @@ pub fn airline_registration_read<
     reader: &mut Reader<R>,
     status: bool,
 ) -> Result<Option<String>, DekuError> {
-    let mut chars = vec![];
-    for _ in 0..2 {
-        let c = u8::from_reader_with_ctx(reader, deku::ctx::BitSize(6))?;
-        trace!("Reading letter {}", CHAR_LOOKUP[c as usize] as char);
-        if !is_dash_placeholder(c) {
-            chars.push(c);
-        }
-    }
-    let all_zeros = chars.is_empty();
-    let encoded = chars
-        .into_iter()
-        .map(|b| CHAR_LOOKUP[b as usize] as char)
-        .collect::<String>();
-
+    let encoded = read_registration(reader, 2)?;
     if status {
-        // Ok((inside_rest, Some(encoded)))
         Err(DekuError::Assertion(
             format!(
                 "Most transponders don't implement this field. (value = {encoded})"
             )
             .into(),
         ))
-    } else if all_zeros {
+    } else if encoded.is_empty() {
         Ok(None)
     } else {
         Err(DekuError::Assertion(
@@ -401,5 +407,23 @@ mod tests {
         assert!(!validate_registration("XXXXXX", 0x843a1b));
 
         assert!(!validate_registration("ZZZZZZ", 0x843a1b)); // Japan range, non-JA
+    }
+
+    #[test]
+    fn airline_suffix_matches_decoder() {
+        for suffix in 0..8192u16 {
+            let [hi, lo] = suffix.to_be_bytes();
+            let payload = [0x80, 0, 0, 0, 0, hi, lo];
+            assert_eq!(
+                AircraftAndAirlineRegistrationMarkings::matches_airline_suffix(
+                    &payload
+                ),
+                AircraftAndAirlineRegistrationMarkings::try_from(
+                    payload.as_slice()
+                )
+                .is_ok(),
+                "suffix {suffix:#x}"
+            );
+        }
     }
 }

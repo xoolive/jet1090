@@ -72,7 +72,7 @@ pub struct Unused {
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, DekuRead, Clone)]
-#[deku(id_type = "u8", bits = "5")]
+#[deku(id_type = "u8", id_endian = "big", bits = "5")]
 //#[serde(untagged)]
 #[serde(tag = "bds")]
 pub enum ME {

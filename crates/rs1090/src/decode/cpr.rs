@@ -193,7 +193,7 @@ pub fn update_global_reference(
     Debug, PartialEq, Eq, Serialize, Deserialize, DekuRead, Copy, Clone,
 )]
 #[repr(u8)]
-#[deku(id_type = "u8", bits = "1")]
+#[deku(id_type = "u8", id_endian = "big", bits = "1")]
 #[serde(rename_all = "snake_case")]
 pub enum CPRFormat {
     Even = 0,

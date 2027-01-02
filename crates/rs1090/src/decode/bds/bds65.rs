@@ -92,7 +92,7 @@ use std::fmt;
  */
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, DekuRead, Copy, Clone)]
-#[deku(id_type = "u8", bits = "3")]
+#[deku(id_type = "u8", id_endian = "big", bits = "3")]
 #[serde(untagged)]
 pub enum AircraftOperationStatus {
     #[deku(id = "0")]
@@ -143,6 +143,7 @@ impl fmt::Display for OperationStatusAirborne {
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, DekuRead, Copy, Clone)]
+#[deku(endian = "big")]
 pub struct CapabilityClassAirborne {
     #[deku(bits = "2", assert_eq = "0")]
     #[serde(skip, default = "u8::default")]
@@ -173,8 +174,8 @@ pub struct CapabilityClassAirborne {
     /// Target State Report Capability
     pub ts: bool,
 
-    #[deku(bits = "2")]
-    #[deku(pad_bits_after = "6")] //reserved
+    // Includes 6 reserved bits.
+    #[deku(bits = "8", map = "|v: u8| Ok::<_, DekuError>(v >> 6)")]
     #[serde(rename = "TC")]
     /// Target Trajectory Change Report Capability
     /// - 0: No capability for Trajectory Change Reports
@@ -225,7 +226,7 @@ pub struct OperationStatusSurface {
     pub capability_class: CapabilityClassSurface,
 
     /// The capacity class L/W codes
-    #[deku(bits = "4")]
+    #[deku(bits = "4", endian = "big")]
     #[serde(skip, default = "u8::default")]
     pub lw_codes: u8,
 
@@ -252,6 +253,7 @@ impl fmt::Display for OperationStatusSurface {
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, DekuRead, Copy, Clone)]
+#[deku(endian = "big")]
 pub struct CapabilityClassSurface {
     #[deku(bits = "2", assert_eq = "0")]
     #[serde(skip, default = "u8::default")]
@@ -262,8 +264,8 @@ pub struct CapabilityClassSurface {
     pub poe: bool,
 
     /// Aircraft has ADS-B 1090ES Receive Capability
-    #[deku(bits = "1")]
-    #[deku(pad_bits_after = "2")] // reserved
+    // Includes 2 reserved bits.
+    #[deku(bits = "3", map = "|v: u8| Ok::<_, DekuError>(v >> 2 != 0)")]
     #[serde(rename = "1090ES")]
     pub es1090: bool,
 
@@ -309,6 +311,7 @@ impl fmt::Display for CapabilityClassSurface {
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, DekuRead, Copy, Clone)]
+#[deku(endian = "big")]
 pub struct OperationalMode {
     #[deku(bits = "2", assert_eq = "0")]
     #[serde(skip, default = "u8::default")]
@@ -371,7 +374,7 @@ impl fmt::Display for OperationalMode {
 /// around 2008 (DO-260A), and version 2 around 2012 (DO-260B). Version 3 is
 /// currently being developed.
 #[derive(Debug, PartialEq, Deserialize, DekuRead, Copy, Clone)]
-#[deku(id_type = "u8", bits = "3")]
+#[deku(id_type = "u8", id_endian = "big", bits = "3")]
 #[serde(tag = "version")]
 pub enum ADSBVersionAirborne {
     #[deku(id = "0")]
@@ -513,6 +516,7 @@ impl fmt::Display for ADSBVersionAirborne {
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, DekuRead, Copy, Clone)]
+#[deku(endian = "big")]
 pub struct AirborneV1 {
     #[deku(bits = "1")]
     #[serde(rename = "NICs")]
@@ -539,14 +543,15 @@ pub struct AirborneV1 {
     /// Barometric Altitude Integrity (BAI)
     pub barometric_altitude_integrity: u8,
 
-    #[deku(bits = "1")]
-    #[deku(pad_bits_after = "2")] // reserved
+    // Includes 2 reserved bits.
+    #[deku(bits = "3", map = "|v: u8| Ok::<_, DekuError>(v >> 2)")]
     #[serde(rename = "HRD")]
     // 1 for magnetic, 0 for true north
     pub horizontal_reference_direction: u8,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, DekuRead, Copy, Clone)]
+#[deku(endian = "big")]
 pub struct AirborneV2 {
     #[deku(bits = "1")]
     #[serde(rename = "NICa")]
@@ -578,8 +583,7 @@ pub struct AirborneV2 {
     // 1 for magnetic, 0 for true north
     pub horizontal_reference_direction: u8,
 
-    #[deku(bits = "1")]
-    #[deku(pad_bits_after = "1")]
+    #[deku(bits = "2", map = "|v: u8| Ok::<_, DekuError>(v >> 1)")]
     #[serde(rename = "SILs")]
     /// SIL supplement bit, only in version 2:
     /// 0 means per hour,
@@ -595,7 +599,7 @@ pub struct AirborneV2 {
 /// Version 1 was introduced around 2008 (DO-260A), and version 2 around 2012 (DO-260B).
 /// Version 3 is currently being developed.
 #[derive(Debug, PartialEq, Deserialize, DekuRead, Copy, Clone)]
-#[deku(id_type = "u8", bits = "3")]
+#[deku(id_type = "u8", id_endian = "big", bits = "3")]
 #[serde(tag = "version")]
 pub enum ADSBVersionSurface {
     #[deku(id = "0")]
@@ -729,14 +733,15 @@ impl fmt::Display for ADSBVersionSurface {
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, DekuRead, Copy, Clone)]
+#[deku(endian = "big")]
 pub struct SurfaceV1 {
     #[deku(bits = "1")]
     #[serde(rename = "NICs")]
     /// NIC supplement bit (NICs)
     pub nic_s: u8,
 
-    #[deku(bits = "4")]
-    #[deku(pad_bits_after = "2")] // reserved
+    // Includes 2 reserved bits.
+    #[deku(bits = "6", map = "|v: u8| Ok::<_, DekuError>(v >> 2)")]
     #[serde(rename = "NACp")]
     /// Navigation Accuracy Category for position, version 1,2
     pub nac_p: u8,
@@ -750,22 +755,21 @@ pub struct SurfaceV1 {
     #[serde(rename = "TAH")]
     pub track_angle_or_heading: u8,
 
-    #[deku(bits = "1")]
-    #[deku(pad_bits_after = "2")]
+    #[deku(bits = "3", map = "|v: u8| Ok::<_, DekuError>(v >> 2)")]
     #[serde(rename = "HRD")]
     // 1 for magnetic, 0 for true north
     pub horizontal_reference_direction: u8,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, DekuRead, Copy, Clone)]
+#[deku(endian = "big")]
 pub struct SurfaceV2 {
     #[deku(bits = "1")]
     #[serde(rename = "NICa")]
     /// NIC suppelement A (NICa)
     pub nic_a: u8,
 
-    #[deku(bits = "4")]
-    #[deku(pad_bits_after = "2")]
+    #[deku(bits = "6", map = "|v: u8| Ok::<_, DekuError>(v >> 2)")]
     #[serde(rename = "NACp")]
     /// Navigation Accuracy Category for position (NACp)
     pub nac_p: u8,
@@ -784,8 +788,8 @@ pub struct SurfaceV2 {
     // 1 for magnetic, 0 for true north
     pub horizontal_reference_direction: u8,
 
-    #[deku(bits = "1")] // ME 55
-    #[deku(pad_bits_after = "1")] // reserved
+    // ME 55, followed by 1 reserved bit.
+    #[deku(bits = "2", map = "|v: u8| Ok::<_, DekuError>(v >> 1)")]
     #[serde(rename = "SILs")]
     /// SIL supplement bit, only in version 2:
     /// 0 means per hour,
