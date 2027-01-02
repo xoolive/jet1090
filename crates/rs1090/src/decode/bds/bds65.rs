@@ -105,15 +105,6 @@ pub enum AircraftOperationStatus {
     Reserved { id: u8, status: ReservedStatus },
 }
 
-impl AircraftOperationStatus {
-    // Comm-B inference accepts only TC 31, airborne subtype 0.
-    pub(crate) fn matches_comm_b(payload: &[u8; 7]) -> bool {
-        // CapabilityClassAirborne and OperationalMode each start with
-        // two reserved zero bits. Do not constrain reserved1 (issue 471).
-        payload[0] == 0xf8 && (payload[1] | payload[3]) & 0xc0 == 0
-    }
-}
-
 impl fmt::Display for AircraftOperationStatus {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "  Aircraft Operation Status (BDS 6,5)")?;

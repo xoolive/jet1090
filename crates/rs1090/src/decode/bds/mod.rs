@@ -436,8 +436,8 @@ pub fn decode_bds(
         });
     }
 
-    // CAT48 can explicitly name a surface register. Passive Comm-B
-    // inference only considers the airborne subtype to limit false matches.
+    // CAT48 can explicitly name a surface register. Standalone inference
+    // only considers the airborne subtype to limit false matches.
     if bds_code == 0x65 && payload[0] >> 3 == 31 {
         let subtype = payload[0] & 7;
         if subtype != 0 {
@@ -470,7 +470,7 @@ pub(super) fn matches_bds50_or_60(buf: &[u8; 7]) -> bool {
 ///
 /// This function attempts to decode the payload as multiple BDS codes and returns
 /// only those that succeed. This is used in Comm-B contexts where the BDS code
-/// is not directly available, following the DF20/DF21 inference pattern.
+/// is not directly available.
 ///
 /// # Arguments
 /// * `payload` - First seven bytes of the Comm-B data field. Short fields yield no candidates.
@@ -524,7 +524,14 @@ pub fn infer_bds(payload: &[u8], icao24: Option<u32>) -> Vec<DecodedBds> {
     collect_candidate!(bds45, Bds45);
     collect_candidate!(bds50, Bds50);
     collect_candidate!(bds60, Bds60);
-    collect_candidate!(bds65, Bds65);
+
+    // BDS 6,5 is excluded from DF20/21 inference due to false
+    // positives from BDS 5,0 and 6,0.
+    if buf[0] == 0xf8 {
+        if let Ok(status) = decode_bds(buf, 0x65) {
+            results.push(status);
+        }
+    }
 
     #[cfg(feature = "bds-infer")]
     if let Some(addr) = icao24 {

@@ -11,7 +11,7 @@ use super::bds::bds44::MeteorologicalRoutineAirReport;
 use super::bds::bds45::MeteorologicalHazardReport;
 use super::bds::bds50::TrackAndTurnReport;
 use super::bds::bds60::HeadingAndSpeedReport;
-use super::bds::bds65::{AircraftOperationStatus, OperationStatusAirborne};
+use super::bds::bds65::AircraftOperationStatus;
 use super::bds::{validate_score_gate, DecodedBds};
 use super::cpr::AircraftState;
 use super::AC13Field;
@@ -745,15 +745,6 @@ impl DF20DataSelector {
             }
         }
 
-        // The first byte contains the five-bit type code and three-bit subtype.
-        // Use the same airborne-only subtype policy as explicit Comm-B decoding.
-        if AircraftOperationStatus::matches_comm_b(&buf) {
-            result.bds65 = OperationStatusAirborne::from_bytes((&buf[1..], 0))
-                .map(|(_, status)| AircraftOperationStatus::Airborne(status))
-                .inspect_err(|e| debug!("Hypothesis BDS65: {e}"))
-                .ok();
-        }
-
         result
     }
 }
@@ -784,7 +775,7 @@ impl DekuReader<'_> for DF21DataSelector {
             bds45: result.bds45,
             bds50: result.bds50,
             bds60: result.bds60,
-            bds65: result.bds65,
+            bds65: None,
         })
     }
 }
@@ -1009,20 +1000,6 @@ mod tests {
         assert!(bds.bds05.is_none());
     }
 
-    #[test]
-    fn comm_b_status_starts_after_the_type_code() {
-        let frame = hex!("a8000800f82a272122d458cd30d7");
-        let CommBIdentityReply { bds, .. } =
-            Message::try_from(frame.as_slice()).unwrap().df
-        else {
-            panic!("expected DF21");
-        };
-        assert!(matches!(
-            bds.bds65,
-            Some(AircraftOperationStatus::Airborne(_))
-        ));
-    }
-
     // Independent oracle for the standalone path. It has no DF20 altitude
     // and resolves high-confidence registers before returning candidates.
     fn check_standalone_inference(payload: &[u8]) -> Vec<DecodedBds> {
@@ -1104,7 +1081,7 @@ mod tests {
             (0x45, hex!("0001fb80000000")),
             (0x50, hex!("81951536e024d4")),
             (0x60, hex!("a74a072bfdefc1")),
-            (0x65, hex!("f8000000004900")),
+            (0x65, hex!("f82100020049bc")),
             (0x17, hex!("02000000000000")),
             (0x19, hex!("00000000000080")),
         ] {
@@ -1146,6 +1123,7 @@ mod tests {
                         .unwrap();
                 assert_eq!(df20.bds05, position, "{payload:02x?}");
                 assert!(df21.bds05.is_none());
+                assert!(df20.bds65.is_none(), "{payload:02x?}");
 
                 let actual: Vec<_> = [
                     df21.bds10.map(DecodedBds::Bds10),
@@ -1168,7 +1146,10 @@ mod tests {
                 let expected: Vec<_> = expected
                     .into_iter()
                     .filter(|candidate| {
-                        !matches!(candidate, DecodedBds::Bds05(_))
+                        !matches!(
+                            candidate,
+                            DecodedBds::Bds05(_) | DecodedBds::Bds65(_)
+                        )
                     })
                     .collect();
                 assert_eq!(actual, expected, "{payload:02x?}");
